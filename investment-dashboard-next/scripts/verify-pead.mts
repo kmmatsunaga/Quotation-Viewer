@@ -79,6 +79,22 @@ for (const r of pRows as P[]) {
 }
 console.log(`  価格パネル: ${panel.size}銘柄 / ${(pRows as P[]).length.toLocaleString()}行`);
 
+// ── 3.5 規模の区分 (統制群を規模でも揃えるため、先に用意する) ──
+// 2024-2026は小型株が大きく劣後した期間。規模を揃えない統制群と比べると、
+// 「小型株だから負けた」を「決算だから負けた」と誤読する。
+const [szRows] = await bq.query({
+  query: `SELECT ticker, APPROX_QUANTILES(turnover,100)[OFFSET(50)] AS medTurn
+          FROM \`${BQ_PROJECT}.cavka.daily_features\`
+          WHERE date >= DATE_SUB(CURRENT_DATE('Asia/Tokyo'), INTERVAL 400 DAY)
+            AND ticker IN UNNEST(@t) GROUP BY ticker`,
+  params: { t: tickers },
+});
+const turnMap = new Map((szRows as { ticker: string; medTurn: number }[]).map((r) => [r.ticker, r.medTurn]));
+const turnsSorted = [...turnMap.values()].sort((a, b) => a - b);
+const medAll = turnsSorted[Math.floor(turnsSorted.length / 2)];
+const isSmall = (t: string) => (turnMap.get(t) ?? 0) < medAll;
+console.log(`  規模の分割: 売買代金 中央値 ${(medAll / 1e8).toFixed(1)}億円で2分割\n`);
+
 // ── 4. 統制群の基準: 各日の全銘柄平均フォワード超過 ──
 // 「決算銘柄が上がった」のか「その時期は全部上がった」のかを分離する。
 // 統制群は2種類作る。ここが今回の肝。
@@ -86,9 +102,12 @@ console.log(`  価格パネル: ${panel.size}銘柄 / ${(pRows as P[]).length.to
 //   B: 出来高比が MIN_VOL_RATIO 以上の日だけ ← 本命
 // 発表日を「出来高最大の日」として特定している以上、統制群も同じ選び方をしないと
 // 「決算の効果」ではなく「出来高急増後の反落」を測ってしまう。
+// C はさらに規模でも揃える (キー = "日付インデックス:S|L")
 const ctlSum = new Map<number, { s: number; n: number }>();
 const ctlVol = new Map<number, { s: number; n: number }>();
-for (const [, e] of panel) {
+const ctlVolSize = new Map<string, { s: number; n: number }>();
+for (const [tk, e] of panel) {
+  const sizeTag = isSmall(tk) ? "S" : "L";
   // 二本指ポインタ (findIndex を毎回回すと 5億回オーダーになる)
   let f = 0;
   for (let k = 0; k + 1 < e.idx.length; k++) {
@@ -104,6 +123,9 @@ for (const [, e] of panel) {
     if ((e.vr[k] ?? 0) >= MIN_VOL_RATIO) {
       const v = ctlVol.get(e.idx[k]) ?? { s: 0, n: 0 };
       v.s += ex; v.n++; ctlVol.set(e.idx[k], v);
+      const sk = `${e.idx[k]}:${sizeTag}`;
+      const vs = ctlVolSize.get(sk) ?? { s: 0, n: 0 };
+      vs.s += ex; vs.n++; ctlVolSize.set(sk, vs);
     }
   }
 }
@@ -112,7 +134,7 @@ for (const [, e] of panel) {
 interface Ev {
   ticker: string; annDate: string; annIdx: number;
   gapPct: number; volRatio: number; surprisePct: number | null;
-  excessPct: number; ctlExcess: number; ctlVolExcess: number;
+  excessPct: number; ctlExcess: number; ctlVolExcess: number; ctlSizeExcess: number;
 }
 const events: Ev[] = [];
 const offsets: number[] = [];   // 四半期末から特定日までの営業日数 (特定の質を測る)
@@ -149,6 +171,11 @@ for (const e of earnings) {
     excessPct: ret - mkt,
     ctlExcess: ctl && ctl.n > 0 ? ctl.s / ctl.n : 0,
     ctlVolExcess: ctlV && ctlV.n >= 5 ? ctlV.s / ctlV.n : (ctl && ctl.n > 0 ? ctl.s / ctl.n : 0),
+    ctlSizeExcess: (() => {
+      const vs = ctlVolSize.get(`${p.idx[best]}:${isSmall(e.ticker) ? "S" : "L"}`);
+      if (vs && vs.n >= 5) return vs.s / vs.n;
+      return ctlV && ctlV.n >= 5 ? ctlV.s / ctlV.n : 0;
+    })(),
   });
 }
 
@@ -185,23 +212,23 @@ const quarterOf = (d: string) => `${d.slice(0, 4)}Q${Math.floor((Number(d.slice(
 function judge(label: string, sel: (e: Ev) => boolean) {
   const list = events.filter(sel);
   if (list.length < 30) { console.log(`  ${label.padEnd(34)} イベント不足 (${list.length}件)`); return; }
-  const byQ = new Map<string, { a: number[]; c: number[]; v: number[] }>();
+  const byQ = new Map<string, { a: number[]; v: number[]; s: number[] }>();
   for (const e of list) {
     const q = quarterOf(e.annDate);
-    if (!byQ.has(q)) byQ.set(q, { a: [], c: [], v: [] });
+    if (!byQ.has(q)) byQ.set(q, { a: [], v: [], s: [] });
     byQ.get(q)!.a.push(e.excessPct);
-    byQ.get(q)!.c.push(e.ctlExcess);
     byQ.get(q)!.v.push(e.ctlVolExcess);
+    byQ.get(q)!.s.push(e.ctlSizeExcess);
   }
   const valid = [...byQ.values()].filter((v) => v.a.length >= 5);
   if (valid.length < 3) { console.log(`  ${label.padEnd(30)} 四半期数不足 (${valid.length})`); return; }
-  const rA = tStat(valid.map((v) => mean(v.a) - mean(v.c)));   // 素朴な統制
-  const rB = tStat(valid.map((v) => mean(v.a) - mean(v.v)));   // 出来高を揃えた統制 (本命)
-  const verdict = Math.abs(rB.t) >= 2.5 ? (rB.m > 0 ? "✅優位" : "✅劣後") : "—";
+  const rB = tStat(valid.map((v) => mean(v.a) - mean(v.v)));   // 出来高を揃えた統制
+  const rC = tStat(valid.map((v) => mean(v.a) - mean(v.s)));   // 出来高+規模を揃えた統制 (本命)
+  const verdict = Math.abs(rC.t) >= 2.5 ? (rC.m > 0 ? "✅優位" : "✅劣後") : "—";
   console.log(
     `  ${label.padEnd(30)} n=${String(list.length).padStart(5)}  ` +
-    `全日比 ${(rA.m >= 0 ? "+" : "") + rA.m.toFixed(2)}%(t=${rA.t.toFixed(1)})  ` +
-    `出来高揃え ${(rB.m >= 0 ? "+" : "") + rB.m.toFixed(2)}% t=${rB.t.toFixed(2)} (${rB.n}Q)  ${verdict}`,
+    `出来高揃え ${(rB.m >= 0 ? "+" : "") + rB.m.toFixed(2)}%(t=${rB.t.toFixed(1)})  ` +
+    `★出来高+規模揃え ${(rC.m >= 0 ? "+" : "") + rC.m.toFixed(2)}% t=${rC.t.toFixed(2)} (${rC.n}Q)  ${verdict}`,
   );
 }
 
@@ -217,22 +244,11 @@ console.log(`  (サプライズ率が取れたのは ${withSurprise.length}件)`
 judge(`サプライズ +${SURPRISE_BIG}%以上`, (e) => (e.surprisePct ?? 0) >= SURPRISE_BIG);
 judge(`サプライズ -${SURPRISE_BIG}%以下`, (e) => (e.surprisePct ?? 0) <= -SURPRISE_BIG);
 
-console.log(`\n📊 H03: 効果は小型株で強いか (売買代金で代用)\n`);
-// 売買代金の中央値で2分割 (時価総額テーブルは週次で欠けがあるため代理)
-const [mcRows] = await bq.query({
-  query: `SELECT ticker, APPROX_QUANTILES(turnover,100)[OFFSET(50)] AS medTurn
-          FROM \`${BQ_PROJECT}.cavka.daily_features\`
-          WHERE date >= DATE_SUB(CURRENT_DATE('Asia/Tokyo'), INTERVAL 400 DAY)
-            AND ticker IN UNNEST(@t) GROUP BY ticker`,
-  params: { t: tickers },
-});
-const turnMap = new Map((mcRows as { ticker: string; medTurn: number }[]).map((r) => [r.ticker, r.medTurn]));
-const turns = [...turnMap.values()].sort((a, b) => a - b);
-const medAll = turns[Math.floor(turns.length / 2)];
-judge(`上ギャップ × 小型 (代金下位半分)`, (e) => e.gapPct >= GAP_BIG && (turnMap.get(e.ticker) ?? 0) < medAll);
-judge(`上ギャップ × 大型 (代金上位半分)`, (e) => e.gapPct >= GAP_BIG && (turnMap.get(e.ticker) ?? 0) >= medAll);
-judge(`下ギャップ × 小型 (代金下位半分)`, (e) => e.gapPct <= -GAP_BIG && (turnMap.get(e.ticker) ?? 0) < medAll);
-judge(`下ギャップ × 大型 (代金上位半分)`, (e) => e.gapPct <= -GAP_BIG && (turnMap.get(e.ticker) ?? 0) >= medAll);
+console.log(`\n📊 H03: 効果は小型株で強いか (統制群も同じ規模で揃えてある)\n`);
+judge(`上ギャップ × 小型`, (e) => e.gapPct >= GAP_BIG && isSmall(e.ticker));
+judge(`上ギャップ × 大型`, (e) => e.gapPct >= GAP_BIG && !isSmall(e.ticker));
+judge(`下ギャップ × 小型`, (e) => e.gapPct <= -GAP_BIG && isSmall(e.ticker));
+judge(`下ギャップ × 大型`, (e) => e.gapPct <= -GAP_BIG && !isSmall(e.ticker));
 
 console.log(`\n  判定基準 (事前宣言): |t| >= 2.5 かつ 統制群との差が予測方向`);
 console.log(`  ⚠ 20本同時検定のバッチなので、単発の t=2.5 は偶然でも出うる点に注意\n`);

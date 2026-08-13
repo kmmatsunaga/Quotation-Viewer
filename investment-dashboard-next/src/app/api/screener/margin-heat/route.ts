@@ -92,8 +92,12 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => (b.loanYen ?? 0) - (a.loanYen ?? 0))
       .slice(0, limit);
 
+    // 踏み上げの形 = 買いも売りも実在したうえで【売りのほうが多い】こと。
+    // 倍率0 (買い建てゼロ) は「売り長」ではなく単に買いが居ないだけなので除く。
     const squeeze = [...all]
-      .filter((r) => r.ratio != null && r.ratio < 1 && (r.lendBalance ?? 0) > 0)
+      .filter((r) =>
+        r.ratio != null && r.ratio < 1 &&
+        (r.lendBalance ?? 0) >= 10000 && r.loanBalance >= 10000)
       .sort((a, b) => (a.ratio ?? 99) - (b.ratio ?? 99))
       .slice(0, limit);
 

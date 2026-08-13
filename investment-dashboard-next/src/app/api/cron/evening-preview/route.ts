@@ -102,16 +102,23 @@ export async function GET(req: NextRequest) {
 
       const message = buildMessage(targetDate, horizons);
       let sent = false;
+      let sendError: string | null = null;
       if (!dry) {
-        const settings = (await db.collection("users").doc(uid).collection("settings").doc("line").get()).data();
-        const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-        const lineUserId = (settings?.userId as string) ?? process.env.LINE_USER_ID;
+        // LINE 認証情報は morning-agent と同じ場所 (settings/lineChannelAccessToken, settings/lineUserId) から読む。
+        // 2026-08-12: 初回配信が settings/line + 環境変数という存在しない場所を見て静かに不達 → 統一。
+        const tokenSnap = await db.collection("users").doc(uid).collection("settings").doc("lineChannelAccessToken").get();
+        const userIdSnap = await db.collection("users").doc(uid).collection("settings").doc("lineUserId").get();
+        const token = tokenSnap.exists ? (tokenSnap.data()?.value as string) : null;
+        const lineUserId = userIdSnap.exists ? (userIdSnap.data()?.value as string) : null;
         if (token && lineUserId) {
           const r = await sendLineMessage(token, lineUserId, message);
           sent = r.ok;
+          if (!r.ok) sendError = r.message ?? "send failed";
+        } else {
+          sendError = "no LINE credentials in settings";
         }
       }
-      results.push({ email, ok: true, targetDate, counts: Object.fromEntries(Object.entries(horizons).map(([k, v]) => [k, v?.length ?? 0])), lineSent: sent, ...(dry ? { message } : {}) });
+      results.push({ email, ok: true, targetDate, counts: Object.fromEntries(Object.entries(horizons).map(([k, v]) => [k, v?.length ?? 0])), lineSent: sent, ...(sendError ? { sendError } : {}), ...(dry ? { message } : {}) });
     } catch (e) {
       results.push({ email, ok: false, error: (e as Error).message });
     }

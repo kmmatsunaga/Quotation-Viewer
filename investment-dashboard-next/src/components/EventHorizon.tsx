@@ -12,13 +12,15 @@ import { useEffect, useState } from "react";
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
 interface Reaction { name: string; samples: number; meanAbsMovePct: number; maxUpPct: number; maxDownPct: number; upRate: number; note: string }
-interface MacroItem { date: string; releaseDate: string; name: string; daysAhead: number; reaction: Reaction | null }
+interface Playbook { checkBefore: string[]; ifHot: string; ifCool: string; unknowable: string[] }
+interface MacroItem { date: string; releaseDate: string; name: string; daysAhead: number; reaction: Reaction | null; playbook: Playbook | null }
 interface EarningsItem { ticker: string; name: string; date: string; daysAhead: number; held: boolean }
 interface Horizon { generatedAt: string; windowDays: number; macro: MacroItem[]; earnings: EarningsItem[]; note: string }
 
 export default function EventHorizon({ tickers = [], heldTickers = [] }: { tickers?: string[]; heldTickers?: string[] }) {
   const [h, setH] = useState<Horizon | null>(null);
   const [open, setOpen] = useState(false);
+  const [pbOpen, setPbOpen] = useState<number | null>(null); // 読み方を開いているマクロ行 index
 
   const key = tickers.join(",");
   useEffect(() => {
@@ -78,8 +80,45 @@ export default function EventHorizon({ tickers = [], heldTickers = [] }: { ticke
                   <span className="tabular-nums text-[var(--color-text-secondary)]" style={MONO}>{m.date}</span>
                   <span className="ml-2 font-semibold">{m.name}</span>
                   <span className="ml-1.5 text-[var(--color-text-secondary)]">あと{m.daysAhead}日</span>
+                  {m.playbook && (
+                    <button
+                      className="ml-2 text-[10px] px-1.5 py-0.5 rounded"
+                      style={{ background: "rgba(0,240,255,0.08)", color: "var(--color-accent, #00f0ff)" }}
+                      onClick={(e) => { e.stopPropagation(); setPbOpen(pbOpen === i ? null : i); }}
+                    >
+                      📖 読み方 {pbOpen === i ? "▼" : "▶"}
+                    </button>
+                  )}
                   {m.reaction && (
                     <div className="text-[10px] text-[var(--color-text-secondary)] pl-1">{m.reaction.note}</div>
+                  )}
+                  {m.playbook && pbOpen === i && (
+                    <div
+                      className="mt-1.5 mb-2 ml-1 pl-2.5 py-1.5 pr-2 space-y-1.5 rounded"
+                      style={{ borderLeft: "2px solid rgba(0,240,255,0.25)", background: "rgba(255,255,255,0.02)" }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div>
+                        <div className="text-[10px] font-semibold mb-0.5" style={{ color: "var(--color-accent, #00f0ff)" }}>✅ 発表前に確認するもの</div>
+                        {m.playbook.checkBefore.map((c, j) => (
+                          <div key={j} className="text-[10px] text-[var(--color-text-secondary)] leading-relaxed">・{c}</div>
+                        ))}
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold mb-0.5" style={{ color: "#f87171" }}>🔥 上振れ (予想より強い) なら</div>
+                        <div className="text-[10px] text-[var(--color-text-secondary)] leading-relaxed">{m.playbook.ifHot}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold mb-0.5" style={{ color: "#60a5fa" }}>❄ 下振れ (予想より弱い) なら</div>
+                        <div className="text-[10px] text-[var(--color-text-secondary)] leading-relaxed">{m.playbook.ifCool}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold mb-0.5" style={{ color: "#facc15" }}>🚫 予想できないもの (ここは読めない)</div>
+                        {m.playbook.unknowable.map((c, j) => (
+                          <div key={j} className="text-[10px] text-[var(--color-text-secondary)] leading-relaxed">・{c}</div>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               ))}

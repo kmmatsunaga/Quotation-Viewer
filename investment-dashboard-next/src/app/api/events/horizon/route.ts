@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  WATCHED_RELEASES, computeReaction, daysBetween, toJstImpactDate, looksLikeCalendarEvent,
-  type EventHorizon, type MacroEvent, type ReactionStats, type EarningsEvent,
+  WATCHED_RELEASES, PLAYBOOKS, computeReaction, daysBetween, toJstImpactDate, looksLikeCalendarEvent,
+  type EventHorizon, type MacroEvent, type ReactionStats, type EarningsEvent, type EventPlaybook,
 } from "@/lib/event-horizon";
 import { getCronOrigin } from "@/lib/cron-origin";
 
@@ -71,8 +71,8 @@ export async function GET(req: NextRequest) {
   try {
     const { byDate: nikkeiByDate, days: tradingDays } = await fetchNikkei();
 
-    // ── マクロ: 今後の日程 + 過去の実測反応 ──
-    const macro: (MacroEvent & { reaction: ReactionStats | null })[] = [];
+    // ── マクロ: 今後の日程 + 過去の実測反応 + 読み方プレイブック ──
+    const macro: (MacroEvent & { reaction: ReactionStats | null; playbook: EventPlaybook | null })[] = [];
     if (key) {
       await Promise.all(
         WATCHED_RELEASES.map(async (rel) => {
@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
             macro.push({
               date: jst, releaseDate: d, name: rel.label, releaseId: rel.id,
               daysAhead: daysBetween(today, jst), reaction,
+              playbook: PLAYBOOKS[rel.id] ?? null,
             });
           }
         }),

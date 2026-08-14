@@ -66,6 +66,10 @@ px AS (
     f.isHigh20, f.isLow20, f.terrainScore, f.rsi14,
     AVG(f.turnover) OVER (PARTITION BY f.ticker ORDER BY f.date
                           ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS turnover20,
+    -- 実現ボラティリティ (C-2 低ボラティリティ・アノマリー用)。
+    -- 当日を含む過去60営業日の日次変化率の標準偏差。
+    STDDEV_SAMP(f.dayChangePct) OVER (PARTITION BY f.ticker ORDER BY f.date
+                          ROWS BETWEEN 59 PRECEDING AND CURRENT ROW) AS vol60,
     SAFE_DIVIDE(LEAD(f.close, 5)  OVER w2, f.close) * 100 - 100 AS fwd5,
     SAFE_DIVIDE(LEAD(f.close, 20) OVER w2, f.close) * 100 - 100 AS fwd20,
     SAFE_DIVIDE(LEAD(f.close, 60) OVER w2, f.close) * 100 - 100 AS fwd60
@@ -89,7 +93,7 @@ nc AS (
 joined AS (
   SELECT
     e.date AS entryDate, j.sigDate, j.ticker, p.sector,
-    p.close, p.turnover, p.turnover20, p.ret5dPct, p.ret20dPct,
+    p.close, p.turnover, p.turnover20, p.vol60, p.ret5dPct, p.ret20dPct,
     p.isHigh20, p.isLow20, p.terrainScore, p.rsi14,
     j.loan, j.lend, j.ratio, j.premiumRate, j.restriction,
     j.loan * p.close AS loanYen,
@@ -114,7 +118,9 @@ SELECT
   IF(ABS(fwd5)  <= 60,  fwd5,  NULL) AS fwd5,
   IF(ABS(fwd20) <= 120, fwd20, NULL) AS fwd20,
   IF(ABS(fwd60) <= 200, fwd60, NULL) AS fwd60,
-  NTILE(3) OVER (PARTITION BY entryDate ORDER BY turnover) AS sizeTercile
+  NTILE(3) OVER (PARTITION BY entryDate ORDER BY turnover) AS sizeTercile,
+  -- 1 = 低ボラ / 3 = 高ボラ (C-2 のスプレッド用)
+  IF(vol60 IS NULL, NULL, NTILE(3) OVER (PARTITION BY entryDate ORDER BY vol60)) AS volTercile
 FROM joined
 `;
 

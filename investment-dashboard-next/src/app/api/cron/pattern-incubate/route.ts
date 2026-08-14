@@ -113,7 +113,14 @@ export async function GET(req: NextRequest) {
   } catch { /* テーブル未作成 → full */ }
 
   if (rebuildMode === "full") {
-    await bq.query({ query: `CREATE OR REPLACE TABLE ${SRC.replace(/`/g, "")} PARTITION BY date AS ${selectLabeled("")}` });
+    // ⚠ CREATE OR REPLACE ではパーティション構成を変更できない。
+    //   実際 2026-08-04 に元テーブルを4.7年へ拡張したあと、パーティション無しで
+    //   作られていた labeled に対して毎晩この経路が選ばれ、
+    //   "Cannot replace a table with a different partitioning spec" で
+    //   【11日間ずっと落ち続けていた】(2026-08-14 に /ops が検知して発覚)。
+    //   派生データなので DROP → CREATE で作り直す。全量でも実測20秒。
+    await bq.query({ query: `DROP TABLE IF EXISTS ${LABELED}` });
+    await bq.query({ query: `CREATE TABLE ${LABELED} PARTITION BY date AS ${selectLabeled("")}` });
   } else {
     // 更新窓を消してから入れ直す (append-only ではなく置換)
     //

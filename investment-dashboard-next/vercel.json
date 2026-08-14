@@ -131,8 +131,20 @@
       "schedule": "30 8 * * 1-5"
     },
     {
-      "path": "/api/cron/market-cap",
+      "path": "/api/cron/market-cap?offset=0&limit=1000",
       "schedule": "0 21 * * 5"
+    },
+    {
+      "path": "/api/cron/market-cap?offset=1000&limit=1000",
+      "schedule": "10 21 * * 5"
+    },
+    {
+      "path": "/api/cron/market-cap?offset=2000&limit=1000",
+      "schedule": "20 21 * * 5"
+    },
+    {
+      "path": "/api/cron/market-cap?offset=3000&limit=1500",
+      "schedule": "30 21 * * 5"
     },
     {
       "path": "/api/cron/net-cash",

@@ -44,6 +44,11 @@ export async function GET(req: NextRequest) {
 
   const date = req.nextUrl.searchParams.get("date") ?? jstToday();
   const limit = Number(req.nextUrl.searchParams.get("limit") ?? 0);
+  // 分割実行 (2026-08-14 追加)。
+  // 全3,870銘柄を1回で取ると実測 約450秒 で maxDuration=300秒 を超え、
+  // 12営業日ぶん静かに欠測していた (/ops が検知して発覚)。
+  // offset を変えた複数の cron で分担し、1回あたりを時間枠に収める。
+  const offset = Math.max(0, Number(req.nextUrl.searchParams.get("offset") ?? 0));
   const startedAt = Date.now();
 
   // ── ユニバース (daily-features と同じ基準) ──
@@ -57,7 +62,10 @@ export async function GET(req: NextRequest) {
   for (const s of NIKKEI225) universe.set(s.ticker, s.name);
   for (const s of STOCK_LIST) if (s.market === "JP") universe.set(s.ticker, s.name);
   let tickers = Array.from(universe.keys());
-  if (limit > 0) tickers = tickers.slice(0, limit);
+  const universeSize = tickers.length;
+  // 銘柄の並びは universe の構築順で決まるため、offset/limit の担当範囲は
+  // 実行のたびに同じになる (どの回がどこを担当するかがぶれない)。
+  tickers = limit > 0 ? tickers.slice(offset, offset + limit) : tickers.slice(offset);
 
   // ── 取得 ──
   const rows: MarketCapRow[] = [];
@@ -77,26 +85,35 @@ export async function GET(req: NextRequest) {
   }
 
   if (!dry) {
-    // BQ 当日パーティションへ WRITE_TRUNCATE (冪等)
+    // BQ 当日パーティションへ書く。
+    // 分割実行なので、先頭の回だけ TRUNCATE し、以降は APPEND する。
+    // (全部 TRUNCATE だと最後の回のぶんしか残らない)
     const bq = getBq();
     const partition = date.replace(/-/g, "");
+    const disposition = offset === 0 ? "WRITE_TRUNCATE" : "WRITE_APPEND";
     const ndjson = rows.map((r) => JSON.stringify(r)).join("\n");
     await new Promise<void>((resolve, reject) => {
       const ws = bq
         .dataset(BQ_DATASET)
         .table(`${TABLE}$${partition}`)
-        .createWriteStream({ sourceFormat: "NEWLINE_DELIMITED_JSON", writeDisposition: "WRITE_TRUNCATE" });
+        .createWriteStream({ sourceFormat: "NEWLINE_DELIMITED_JSON", writeDisposition: disposition });
       ws.on("job", () => {});
       ws.on("complete", () => resolve());
       ws.on("error", (e: Error) => reject(e));
       Readable.from([ndjson]).pipe(ws);
     });
 
-    // Firestore 最新値 (時価総額のみ、億円単位で軽量化)
-    await getAdminDb().collection("meta").doc("market_cap_latest").set({
+    // Firestore 最新値 (時価総額のみ、億円単位で軽量化)。
+    // 分割実行なので、同じ日付なら既存ぶんに積み増す (上書きすると
+    // 最後の回が担当した範囲しか残らない)。
+    const ref = getAdminDb().collection("meta").doc("market_cap_latest");
+    const prev = (await ref.get()).data();
+    const prevCaps = prev?.date === date ? (prev.caps as Record<string, number> ?? {}) : {};
+    const caps = { ...prevCaps, ...toCapsMap(rows) };
+    await ref.set({
       date,
-      caps: toCapsMap(rows),
-      count: rows.length,
+      caps,
+      count: Object.keys(caps).length,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -104,6 +121,9 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     date,
+    offset,
+    limit,
+    universeSize,
     rows: rows.length,
     failed,
     dry,

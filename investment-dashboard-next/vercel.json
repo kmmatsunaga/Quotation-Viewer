@@ -159,6 +159,10 @@
       "schedule": "0 11 * * *"
     },
     {
+      "path": "/api/cron/margin-panel",
+      "schedule": "30 11 * * *"
+    },
+    {
       "path": "/api/cron/walkforward",
       "schedule": "0 0 * * 6"
     }

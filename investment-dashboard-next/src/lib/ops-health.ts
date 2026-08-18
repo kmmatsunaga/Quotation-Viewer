@@ -86,9 +86,11 @@ export const OPS_CHECKS: OpsCheck[] = [
   },
   // ── 手動・不定期 ──
   {
-    key: "margin_panel", label: "需給検定パネル", producer: "scripts/build-margin-panel.mts (手動)",
-    kind: "bq", ref: "margin_panel", dateCol: "entryDate", cadence: "manual", maxLagDays: 30,
-    impact: "ウォークフォワード判定の土台。古いと新データで判定できない",
+    // 2026-08-14 に手動から cron へ移した。手動のままだと 12月の判定日に
+    // 中身が古く、新データの観測が0のまま判定が始まらない (静かな失敗) ため。
+    key: "margin_panel", label: "需給検定パネル", producer: "cron/margin-panel (JST20:30)",
+    kind: "bq", ref: "margin_panel", dateCol: "entryDate", cadence: "weekday", maxLagDays: 3,
+    impact: "ウォークフォワード判定の土台。古いと12月の答え合わせが永久に始まらない",
   },
   {
     key: "range_loops", label: "箱往復スクリーナー", producer: "scripts/mine-range-loops.mts (手動)",

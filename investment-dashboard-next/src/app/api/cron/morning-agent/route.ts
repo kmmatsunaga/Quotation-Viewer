@@ -171,9 +171,11 @@ export async function GET(req: NextRequest) {
         if (res.ok) {
           const j = await res.json();
           const lines: string[] = [];
-          for (const [t, e] of Object.entries((j.earnings ?? {}) as Record<string, { daysToNext: number | null }>)) {
+          for (const [t, e] of Object.entries((j.earnings ?? {}) as Record<string, { daysToNext: number | null; name?: string }>)) {
             if (e.daysToNext !== null && e.daysToNext >= 0 && e.daysToNext <= 7) {
-              lines.push(`🗓 ${t}: 決算${e.daysToNext === 0 ? "本日" : `${e.daysToNext}日後`}`);
+              // 銘柄名を先に出す (コードだけだと何の会社か分からない)。
+              const label = e.name && e.name !== t ? `${e.name} (${t})` : t;
+              lines.push(`🗓 ${label}: 決算${e.daysToNext === 0 ? "本日" : `${e.daysToNext}日後`}`);
             }
           }
           if (lines.length > 0) sections.push(["🗓 決算接近 (ボラ警戒)", ...lines].join("\n"));

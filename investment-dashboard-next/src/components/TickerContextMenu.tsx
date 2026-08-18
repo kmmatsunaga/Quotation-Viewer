@@ -17,11 +17,15 @@ import { NIKKEI225 } from "@/lib/nikkei225";
 import { STOCK_LIST } from "@/lib/stock-list";
 import { useAuth } from "@/lib/auth-context";
 import { addToWarroomWatchlist } from "@/lib/warroom-state";
+import { getNameMap, ensureStockNames, onNamesUpdated } from "@/lib/stock-names";
 
-const NAME_MAP = new Map<string, string>([
+// 静的リストだけだと数百銘柄しか名前を持たず、それ以外はコード表示になる。
+// getNameMap() は全銘柄マスタを重ねた Map を返すので、参照はこちらを通す。
+const STATIC_NAMES = new Map<string, string>([
   ...NIKKEI225.map((s) => [s.ticker, s.name] as const),
   ...STOCK_LIST.map((s) => [s.ticker, s.name] as const),
 ]);
+const NAME_MAP = getNameMap(STATIC_NAMES);
 
 const LS_WARROOM_WATCHLIST = "cavka_warroom_watchlist";
 const LS_WARROOM_PINNED = "cavka_warroom_pinned";
@@ -82,6 +86,14 @@ export default function TickerContextMenu() {
   const { user } = useAuth();
   const [menu, setMenu] = useState<{ x: number; y: number; ticker: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // 全銘柄マスタを1回だけ読み込む。このメニューは全ページに載っているので、
+  // ここで読んでおけば他の画面の名前解決も同時に埋まる。
+  const [, bumpNames] = useState(0);
+  useEffect(() => {
+    const off = onNamesUpdated(() => bumpNames((v) => v + 1));
+    void ensureStockNames(STATIC_NAMES);
+    return off;
+  }, []);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 

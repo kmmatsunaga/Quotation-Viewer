@@ -23,6 +23,7 @@ import { GlossaryBox } from "@/components/CommentaryPanel";
 import { subscribeWarroomState, saveWarroomState } from "@/lib/warroom-state";
 import { assessGapContext, type GapContext } from "@/lib/gap-context";
 import { useTerrainLatest } from "@/lib/use-terrain-latest";
+import { getNameMap, ensureStockNames, onNamesUpdated } from "@/lib/stock-names";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 const LS_WATCHLIST = "cavka_warroom_watchlist";
@@ -37,10 +38,15 @@ function jstDayKey(): string {
 const POLL_MS = 15_000;
 const NEAR_PCT = 0.3;  // ライン接近警告のしきい (%)
 
-const NAME_MAP = new Map<string, string>([
+// 静的リスト (日経225 + STOCK_LIST) は数百銘柄しか無い。
+// おすすめは全4,000銘柄超から出るため、これだけだとリスト外の銘柄が
+// コード表示に落ちていた (2026-08-14 報告)。
+// getNameMap() が全銘柄マスタを重ねた Map を返すので、参照は必ずこちらを通す。
+const STATIC_NAMES = new Map<string, string>([
   ...NIKKEI225.map((s) => [s.ticker, s.name] as const),
   ...STOCK_LIST.filter((s) => s.market === "JP").map((s) => [s.ticker, s.name] as const),
 ]);
+const NAME_MAP = getNameMap(STATIC_NAMES);
 
 /** 建玉 (1 ticker 1 ポジション、デイトレ簡略化) */
 interface Position {
@@ -249,6 +255,14 @@ export default function WarroomPage() {
   const [alertsOn, setAlertsOn] = useState(false);
   const [positions, setPositions] = useState<Record<string, Position>>({});
   const [pinned, setPinned] = useState<string[]>([]);
+  // 全銘柄マスタ (4,400超) を1回だけ取りに行き、名前解決を完全にする。
+  // 取れたら再描画して、コード表示のままだった銘柄を名前に置き換える。
+  const [, bumpNames] = useState(0);
+  useEffect(() => {
+    const off = onNamesUpdated(() => bumpNames((v) => v + 1));
+    void ensureStockNames(STATIC_NAMES);
+    return off;
+  }, []);
   const prevRef = useRef<Map<string, Entry>>(new Map());
   // ライン警報の多重発火防止 (ticker → 発火済みイベント集合)
   const firedRef = useRef<Map<string, Set<string>>>(new Map());

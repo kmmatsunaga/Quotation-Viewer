@@ -44,11 +44,12 @@ export async function GET(req: NextRequest) {
     const sql = buildMarginPanelSql(BQ_PROJECT);
 
     if (dry) {
+      // dryRun ではジョブが作られないので getMetadata() は呼べない。
+      // 見積もりは最初のレスポンス (job.metadata) に入っている。
       const [job] = await bq.createQueryJob({ query: sql, dryRun: true, location: "asia-northeast1" });
-      const [m] = await job.getMetadata();
+      const bytes = Number(job.metadata?.statistics?.totalBytesProcessed ?? 0);
       return NextResponse.json({
-        ok: true, dry: true,
-        estimatedScanGB: Math.round(Number(m.statistics?.totalBytesProcessed ?? 0) / 1e7) / 100,
+        ok: true, dry: true, estimatedScanGB: Math.round(bytes / 1e7) / 100,
       });
     }
 

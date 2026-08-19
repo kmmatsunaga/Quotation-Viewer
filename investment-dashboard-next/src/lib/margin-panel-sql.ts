@@ -27,17 +27,44 @@ td AS (
   SELECT date, ROW_NUMBER() OVER (ORDER BY date) AS rn
   FROM (SELECT DISTINCT date FROM \`${P}.daily_features\` WHERE date >= '2023-09-01')
 ),
+-- 日証金の残高は【2つのテーブルに分かれている】。必ず両方を繋ぐこと。
+--   jsf_history … 2023-09〜2026-08-12 の一括収集ぶん (以後は増えない)
+--   jsf_balance … 毎日の cron が積んでいるぶん (2026-08-13〜)
+-- 2026-08-18: パネルが jsf_history だけを読んでおり、毎日貯めたデータが
+--   検定に流れ込んでいなかった。12月の答え合わせが「新データ0日」のまま
+--   永久に始まらない状態だった。境界は history の最終日で切って重複を防ぐ。
+jsf_src AS (
+  SELECT date, ticker, loanBalance, lendBalance, ratio
+  FROM \`${P}.jsf_history\`
+  WHERE loanBalance IS NOT NULL
+  UNION ALL
+  SELECT date, ticker, loanBalance, lendBalance, ratio
+  FROM \`${P}.jsf_balance\`
+  WHERE loanBalance IS NOT NULL
+    AND date > (SELECT MAX(date) FROM \`${P}.jsf_history\`)
+),
+-- 同じ銘柄が複数市場 (東証およびPTS / 札証など) で出るため、
+-- 建玉が最も大きい行を代表にして 1銘柄1日1行へ畳む。
+jsf_one AS (
+  SELECT date, ticker, loanBalance, lendBalance, ratio
+  FROM (
+    SELECT *, ROW_NUMBER() OVER (
+      PARTITION BY date, ticker ORDER BY loanBalance DESC, lendBalance DESC
+    ) AS rn
+    FROM jsf_src
+  )
+  WHERE rn = 1
+),
 -- 日証金: 銘柄ごとの時系列特徴 (5日変化・60日ピーク比)
 jsf AS (
   SELECT
     j.date AS sigDate, j.ticker,
-    j.loanBalance AS loan, j.lendBalance AS lend, j.ratio, j.premiumRate, j.restriction,
+    j.loanBalance AS loan, j.lendBalance AS lend, j.ratio,
     LAG(j.loanBalance, 5) OVER w AS loanLag5,
     LAG(j.lendBalance, 5) OVER w AS lendLag5,
     MAX(j.loanBalance) OVER (PARTITION BY j.ticker ORDER BY j.date
                              ROWS BETWEEN 60 PRECEDING AND CURRENT ROW) AS loanPeak60
-  FROM \`${P}.jsf_history\` j
-  WHERE j.loanBalance IS NOT NULL
+  FROM jsf_one j
   WINDOW w AS (PARTITION BY j.ticker ORDER BY j.date)
 ),
 -- 価格側: 先行きリターンを自前で計算 (起点は各行の引け)
@@ -76,7 +103,7 @@ joined AS (
     e.date AS entryDate, j.sigDate, j.ticker, p.sector,
     p.close, p.turnover, p.turnover20, p.vol60, p.ret5dPct, p.ret20dPct,
     p.isHigh20, p.isLow20, p.terrainScore, p.rsi14,
-    j.loan, j.lend, j.ratio, j.premiumRate, j.restriction,
+    j.loan, j.lend, j.ratio,
     j.loan * p.close AS loanYen,
     SAFE_DIVIDE(j.loan * p.close, p.turnover20) AS loanDaysToCover,
     SAFE_DIVIDE(j.loan - j.loanLag5, j.loanLag5) * 100 AS loanChg5Pct,

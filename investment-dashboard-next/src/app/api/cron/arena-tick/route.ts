@@ -109,9 +109,14 @@ export async function GET(req: NextRequest) {
 
       // ── 1. 保留注文の約定 (今日の寄り値) ──
       const ordersSnap = await gref.collection("orders").where("status", "==", "pending").get();
+      // 公平性の要: 今日の寄り (JST 9:00 = UTC 0:00) より前に出された注文だけを
+      // 今日の寄り値で約定させる。9時以降の注文は「相場を見てから過去の値段で
+      // 買う」ズルになるため、次の営業日の寄りまで待たせる。
+      const cutoff = `${today}T00:00:00.000Z`;
       const byPlayer = new Map<string, { ref: FirebaseFirestore.DocumentReference; o: ArenaOrder }[]>();
       for (const od of ordersSnap.docs) {
         const o = od.data() as ArenaOrder;
+        if (o.placedAt >= cutoff) continue;   // 寄り後の注文 → 次のtickで約定
         if (!byPlayer.has(o.playerId)) byPlayer.set(o.playerId, []);
         byPlayer.get(o.playerId)!.push({ ref: od.ref, o });
       }

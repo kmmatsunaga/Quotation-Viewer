@@ -24,8 +24,12 @@ const navItems = [
   { href: "/realtime", label: "リアルタイムスキャン", shortLabel: "⚡", icon: "radio", group: "⚔デイトレ" },
   { href: "/anomaly", label: "異常検知", shortLabel: "異常", icon: "fire", group: "⚔デイトレ" },
   { href: "/alerts", label: "価格アラート", shortLabel: "アラート", icon: "bell", group: "⚔デイトレ" },
+  // 🎮 アリーナ — 模擬売買の対戦場
+  { href: "/arena", label: "⚔ Cavka Arena (模擬対戦)", shortLabel: "⚔Arena", icon: "chart", group: "🎮アリーナ" },
   // 🔬 研究所 — 夜と週末の分析
   { href: "/analysis", label: "銘柄分析", shortLabel: "分析", icon: "search", group: "🔬研究所" },
+  { href: "/margin-heat", label: "🔥 需給の温度計 (信用残)", shortLabel: "🔥需給", icon: "fire", group: "🔬研究所" },
+  { href: "/range-loops", label: "📦 箱往復 (値動きの地図)", shortLabel: "📦箱", icon: "grid", group: "🔬研究所" },
   { href: "/screener", label: "スクリーナー", shortLabel: "スクリーナー", icon: "filter", group: "🔬研究所" },
   { href: "/net-cash", label: "🏔 ネットキャッシュ (清原式)", shortLabel: "🏔NC", icon: "filter", group: "🔬研究所" },
   { href: "/sectors", label: "業界", shortLabel: "🏭", icon: "grid", group: "🔬研究所" },
@@ -48,6 +52,8 @@ const navItems = [
   { href: "/favorites", label: "お気に入り", shortLabel: "お気に入り", icon: "star", group: "📊資産" },
   { href: "/watchdog", label: "ウォッチドッグ (保有監視)", shortLabel: "監視", icon: "radio", group: "📊資産" },
   { href: "/accuracy", label: "的中率", shortLabel: "🎯", icon: "chart", group: "📊資産" },
+  // ⚙ システム — Cavka自身の健康状態
+  { href: "/ops", label: "🩺 データ管理 (エラー監視)", shortLabel: "🩺ops", icon: "radio", group: "⚙システム" },
 ];
 
 function AuthGuard({ children }: { children: React.ReactNode }) {

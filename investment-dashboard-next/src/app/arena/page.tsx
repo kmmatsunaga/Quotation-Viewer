@@ -1,0 +1,271 @@
+"use client";
+
+/**
+ * ⚔ Cavka Arena — 模擬売買の対戦場
+ *
+ * 実弾を使わないラウンド制の売買ゲーム。AIキャラ+Cavka本人と同じ元手で対戦する。
+ * 注文は引け後に出して翌営業日の寄りで約定 (ズルできない誠実モデル)。
+ * 全プレイヤーの売買に理由が残り、ラウンド終了後はそのまま検証データになる。
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "@/lib/auth-context";
+
+const MONO = { fontFamily: "'JetBrains Mono', monospace" };
+
+interface Player { id: string; label: string; emoji: string; kind: string; bio: string }
+interface Position { shares: number; avgCost: number; name: string }
+interface PlayerState { cash: number; positions: Record<string, Position> }
+interface Game {
+  id: string; name: string; startDate: string; endDate: string; capital: number;
+  status: string; roster: Player[]; players: Record<string, PlayerState>;
+  lastTickDate?: string;
+}
+interface NavPoint { date: string; navs: Record<string, number> }
+interface Trade {
+  id: string; playerId: string; ticker: string; name: string; side: string;
+  shares: number; fillPrice?: number; date?: string; reasons?: string[]; status: string;
+}
+interface GameSummary { id: string; name: string; startDate: string; endDate: string; status: string; capital: number }
+
+const COLORS: Record<string, string> = {
+  you: "#00f0ff", kiyohara: "#4ade80", inazuma: "#facc15",
+  noppo: "#a78bfa", saikoro: "#f87171", cavka: "#f472b6",
+};
+
+function yen(v: number): string { return v.toLocaleString() + "円"; }
+
+function NavChart({ history, roster, capital }: { history: NavPoint[]; roster: Player[]; capital: number }) {
+  if (history.length < 2) return <div className="text-[11px] text-[var(--color-text-secondary)] py-6 text-center">資産曲線は2営業日目から描かれます</div>;
+  const W = 640, H = 200, PAD = 8;
+  let min = capital, max = capital;
+  for (const h of history) for (const v of Object.values(h.navs)) { min = Math.min(min, v); max = Math.max(max, v); }
+  const range = Math.max(1, max - min);
+  const x = (i: number) => PAD + (i / (history.length - 1)) * (W - PAD * 2);
+  const y = (v: number) => H - PAD - ((v - min) / range) * (H - PAD * 2);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 220 }}>
+      <line x1={PAD} x2={W - PAD} y1={y(capital)} y2={y(capital)} stroke="rgba(255,255,255,0.15)" strokeDasharray="4 4" />
+      {roster.map((p) => {
+        const pts = history.map((h, i) => `${x(i)},${y(h.navs[p.id] ?? capital)}`).join(" ");
+        return <polyline key={p.id} points={pts} fill="none" stroke={COLORS[p.id] ?? "#888"} strokeWidth={p.id === "you" ? 2.5 : 1.5} opacity={p.id === "you" ? 1 : 0.8} />;
+      })}
+    </svg>
+  );
+}
+
+export default function ArenaPage() {
+  const { user } = useAuth();
+  const [games, setGames] = useState<GameSummary[]>([]);
+  const [game, setGame] = useState<Game | null>(null);
+  const [nav, setNav] = useState<NavPoint[]>([]);
+  const [trades, setTrades] = useState<Trade[]>([]);
+  const [pending, setPending] = useState<Trade[]>([]);
+  const [sel, setSel] = useState<string | null>(null);      // 選択中プレイヤー
+  const [orderTicker, setOrderTicker] = useState("");
+  const [orderShares, setOrderShares] = useState("");
+  const [orderSide, setOrderSide] = useState<"buy" | "sell">("buy");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const authed = useCallback(async (path: string, init?: RequestInit) => {
+    const token = await user?.getIdToken();
+    return fetch(path, { ...init, headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${token}`, "Content-Type": "application/json" } });
+  }, [user]);
+
+  const loadList = useCallback(async () => {
+    if (!user) return;
+    const r = await authed("/api/arena");
+    const j = await r.json();
+    if (j.ok) {
+      setGames(j.games);
+      if (!game && j.games.length > 0) void loadGame(j.games[0].id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, authed]);
+
+  const loadGame = useCallback(async (id: string) => {
+    const r = await authed(`/api/arena?gameId=${id}`);
+    const j = await r.json();
+    if (j.ok) { setGame(j.game); setNav(j.navHistory); setTrades(j.trades); setPending(j.pendingOrders); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authed]);
+
+  useEffect(() => { void loadList(); }, [loadList]);
+
+  const createGame = async () => {
+    setBusy(true);
+    try {
+      const r = await authed("/api/arena", { method: "POST", body: JSON.stringify({ action: "create", capital: 3_000_000, months: 3 }) });
+      const j = await r.json();
+      if (j.ok) { setMsg("新ラウンド開始! 明日の寄りから約定が始まります"); await loadList(); await loadGame(j.gameId); }
+      else setMsg(j.error ?? "作成失敗");
+    } finally { setBusy(false); }
+  };
+
+  const placeOrder = async () => {
+    if (!game || !orderTicker || !(Number(orderShares) >= 1)) return;
+    setBusy(true);
+    try {
+      const r = await authed("/api/arena", {
+        method: "POST",
+        body: JSON.stringify({ action: "order", gameId: game.id, ticker: orderTicker.trim(), side: orderSide, shares: Number(orderShares) }),
+      });
+      const j = await r.json();
+      setMsg(j.ok ? `注文OK: ${j.order.name} ${orderSide === "buy" ? "買" : "売"}${j.order.shares}株 — 翌営業日の寄りで約定` : (j.error ?? "注文失敗"));
+      if (j.ok) { setOrderTicker(""); setOrderShares(""); await loadGame(game.id); }
+    } finally { setBusy(false); }
+  };
+
+  if (!user) return <div className="max-w-5xl mx-auto px-4 py-8 text-[12px] text-[var(--color-text-secondary)]">ログインしてください</div>;
+
+  const latestNavs = nav.length ? nav[nav.length - 1].navs : {};
+  const ranking = game
+    ? [...game.roster].sort((a, b) => (latestNavs[b.id] ?? game.capital) - (latestNavs[a.id] ?? game.capital))
+    : [];
+  const selPlayer = game?.roster.find((p) => p.id === sel);
+  const selState = sel && game ? game.players[sel] : null;
+  const selTrades = trades.filter((t) => t.playerId === sel);
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-6">
+      <div className="flex items-center gap-3 flex-wrap mb-1">
+        <h1 className="text-[18px] font-bold">⚔ Cavka Arena</h1>
+        <button onClick={createGame} disabled={busy}
+          className="text-[11px] px-3 py-1 rounded" style={{ background: "rgba(0,240,255,0.12)", color: "var(--color-accent, #00f0ff)" }}>
+          + 新ラウンド (300万・3ヶ月)
+        </button>
+        {games.length > 1 && (
+          <select className="text-[11px] px-2 py-1 rounded bg-transparent border border-white/10"
+            value={game?.id ?? ""} onChange={(e) => void loadGame(e.target.value)}>
+            {games.map((g) => <option key={g.id} value={g.id} style={{ color: "#000" }}>{g.name} ({g.status === "active" ? "開催中" : "終了"})</option>)}
+          </select>
+        )}
+      </div>
+      <p className="text-[11px] text-[var(--color-text-secondary)] mb-3">
+        実弾を使わない模擬戦。注文は<b>翌営業日の寄り値で約定</b> (コスト0.1%)。全員の売買に理由が残ります。
+      </p>
+      {msg && <div className="text-[11px] mb-2 px-3 py-1.5 rounded" style={{ background: "rgba(0,240,255,0.08)" }}>{msg}</div>}
+
+      {!game ? (
+        <div className="text-[12px] text-[var(--color-text-secondary)] py-8 text-center">
+          まだラウンドがありません。「+ 新ラウンド」で開幕します。
+        </div>
+      ) : (
+        <>
+          <div className="text-[11px] text-[var(--color-text-secondary)] mb-2" style={MONO}>
+            {game.name}: {game.startDate} 〜 {game.endDate} / 元手 {yen(game.capital)}
+            {game.status === "finished" && <span className="ml-2" style={{ color: "#facc15" }}>🏁 終了</span>}
+            {game.lastTickDate && <span className="ml-2">最終更新 {game.lastTickDate}</span>}
+          </div>
+
+          {/* リーダーボード */}
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mb-3">
+            {ranking.map((p, i) => {
+              const v = latestNavs[p.id] ?? game.capital;
+              const pnl = v - game.capital;
+              return (
+                <button key={p.id} onClick={() => setSel(sel === p.id ? null : p.id)}
+                  className="text-left rounded-lg px-3 py-2"
+                  style={{
+                    background: sel === p.id ? "rgba(0,240,255,0.10)" : "var(--bg-card)",
+                    border: `1px solid ${sel === p.id ? "rgba(0,240,255,0.4)" : "rgba(255,255,255,0.08)"}`,
+                  }}>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] w-4" style={MONO}>{i + 1}</span>
+                    <span>{p.emoji}</span>
+                    <span className="text-[12px] font-semibold truncate">{p.label}</span>
+                  </div>
+                  <div className="text-[13px] mt-0.5" style={{ ...MONO, color: COLORS[p.id] }}>{yen(v)}</div>
+                  <div className="text-[10px]" style={{ color: pnl >= 0 ? "#4ade80" : "#f87171", ...MONO }}>
+                    {pnl >= 0 ? "+" : ""}{yen(pnl)} ({((pnl / game.capital) * 100).toFixed(2)}%)
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 資産曲線 */}
+          <div className="rounded-lg px-3 py-2 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(0,240,255,0.10)" }}>
+            <NavChart history={nav} roster={game.roster} capital={game.capital} />
+            <div className="flex gap-3 flex-wrap text-[10px] text-[var(--color-text-secondary)]">
+              {game.roster.map((p) => (
+                <span key={p.id}><span style={{ color: COLORS[p.id] }}>■</span> {p.emoji}{p.label}</span>
+              ))}
+            </div>
+          </div>
+
+          {/* 注文フォーム (あなた) */}
+          {game.status === "active" && (
+            <div className="rounded-lg px-3 py-2.5 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(0,240,255,0.10)" }}>
+              <div className="text-[11px] font-semibold mb-1.5">🧑 あなたの注文 (翌営業日の寄りで約定)</div>
+              <div className="flex gap-2 flex-wrap items-center">
+                <input value={orderTicker} onChange={(e) => setOrderTicker(e.target.value)} placeholder="コード (例 7203)"
+                  className="text-[12px] px-2 py-1 rounded bg-transparent border border-white/15 w-28" style={MONO} />
+                <input value={orderShares} onChange={(e) => setOrderShares(e.target.value)} placeholder="株数" type="number" min={1}
+                  className="text-[12px] px-2 py-1 rounded bg-transparent border border-white/15 w-24" style={MONO} />
+                <div className="flex rounded overflow-hidden border border-white/15">
+                  {(["buy", "sell"] as const).map((s) => (
+                    <button key={s} onClick={() => setOrderSide(s)}
+                      className="text-[11px] px-3 py-1"
+                      style={{ background: orderSide === s ? (s === "buy" ? "rgba(74,222,128,0.2)" : "rgba(248,113,113,0.2)") : "transparent" }}>
+                      {s === "buy" ? "買い" : "売り"}
+                    </button>
+                  ))}
+                </div>
+                <button onClick={placeOrder} disabled={busy}
+                  className="text-[11px] px-4 py-1 rounded font-semibold" style={{ background: "rgba(0,240,255,0.15)", color: "var(--color-accent,#00f0ff)" }}>
+                  注文
+                </button>
+              </div>
+              {pending.filter((o) => o.playerId === "you").length > 0 && (
+                <div className="text-[10px] text-[var(--color-text-secondary)] mt-1.5">
+                  待機中: {pending.filter((o) => o.playerId === "you").map((o) => `${o.name} ${o.side === "buy" ? "買" : "売"}${o.shares}株`).join(" / ")}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* プレイヤー詳細 */}
+          {selPlayer && selState && (
+            <div className="rounded-lg px-3 py-2.5 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(0,240,255,0.15)" }}>
+              <div className="text-[12px] font-semibold">{selPlayer.emoji} {selPlayer.label}</div>
+              <div className="text-[10px] text-[var(--color-text-secondary)] mb-2">{selPlayer.bio}</div>
+              <div className="text-[11px]" style={MONO}>現金 {yen(Math.round(selState.cash))}</div>
+              {Object.entries(selState.positions).length > 0 && (
+                <div className="mt-1">
+                  {Object.entries(selState.positions).map(([t, p]) => (
+                    <div key={t} className="text-[11px] py-0.5 border-b border-white/5">
+                      <span className="font-semibold">{p.name}</span>
+                      <span className="text-[10px] text-[var(--color-text-secondary)] ml-1" style={MONO}>{t}</span>
+                      <span className="ml-2" style={MONO}>{p.shares}株 @{Math.round(p.avgCost).toLocaleString()}円</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="text-[11px] font-semibold mt-2 mb-1">売買日誌</div>
+              {selTrades.length === 0 && <div className="text-[10px] text-[var(--color-text-secondary)]">まだ売買なし</div>}
+              {selTrades.slice(0, 15).map((t) => (
+                <div key={t.id} className="text-[10px] py-1 border-b border-white/5">
+                  <span style={MONO}>{t.date}</span>
+                  <span className="ml-1.5" style={{ color: t.side === "buy" ? "#4ade80" : "#f87171" }}>{t.side === "buy" ? "買" : "売"}</span>
+                  <span className="ml-1 font-semibold">{t.name}</span>
+                  <span className="ml-1" style={MONO}>{t.shares}株 @{t.fillPrice?.toLocaleString()}円</span>
+                  {(t.reasons ?? []).map((r, i) => (
+                    <div key={i} className="text-[var(--color-text-secondary)] pl-3">└ {r}</div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="text-[9px] text-[var(--color-text-secondary)] opacity-70 leading-relaxed">
+            模擬売買であり、実際の取引は発生しません。ボットの判断は保存済みの候補データに基づき、
+            全トレードの理由がラウンド終了後の検証データになります。🎲サイコロくんは統制群です —
+            彼に勝てなければ、その戦略に意味はありません。
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

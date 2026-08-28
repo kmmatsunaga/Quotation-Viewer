@@ -84,6 +84,14 @@ export const OPS_CHECKS: OpsCheck[] = [
     kind: "bq", ref: "net_cash", dateCol: "date", cadence: "weekly", maxLagDays: 9,
     impact: "清原式スクリーニング",
   },
+  {
+    // 2026-08-28: 3ヶ月放置が発覚 (581A等の新規上場銘柄がコード表示になる原因)。
+    // 週次cron化と同時に監視対象へ。
+    key: "stock_master", label: "銘柄マスタ (名前解決)", producer: "cron/stock-master (日曜08:00)",
+    kind: "firestore", ref: "jpStockMaster", dateFields: ["updatedAt"],
+    cadence: "weekly", maxLagDays: 10,
+    impact: "新規上場銘柄の名前が全画面でコード表示になる",
+  },
   // ── 手動・不定期 ──
   {
     // 2026-08-14 に手動から cron へ移した。手動のままだと 12月の判定日に

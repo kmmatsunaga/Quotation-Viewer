@@ -13,8 +13,9 @@
  *   取得に失敗しても静的リストで動く (名前が出ないだけで壊れない)。
  */
 
-const LS_KEY = "cavka_stock_names_v1";
-const TTL_MS = 7 * 24 * 3600 * 1000;   // 銘柄名はほぼ変わらないので1週間
+// v2: 2026-08-28 マスタ3ヶ月放置が発覚して更新した際、旧キャッシュを無効化するため版を上げた
+const LS_KEY = "cavka_stock_names_v2";
+const TTL_MS = 3 * 24 * 3600 * 1000;   // マスタは週次更新なので3日で取り直す
 
 let runtime: Map<string, string> | null = null;
 let loading: Promise<Map<string, string>> | null = null;

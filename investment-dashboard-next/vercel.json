@@ -45,6 +45,14 @@
       "destination": "/api/meta/:path*"
     },
     {
+      "source": "/api/arena",
+      "destination": "/api/arena"
+    },
+    {
+      "source": "/api/arena/:path*",
+      "destination": "/api/arena/:path*"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/main"
     }
@@ -165,6 +173,10 @@
     {
       "path": "/api/cron/arena-tick",
       "schedule": "15 12 * * 1-5"
+    },
+    {
+      "path": "/api/cron/stock-master",
+      "schedule": "0 23 * * 6"
     },
     {
       "path": "/api/cron/walkforward",

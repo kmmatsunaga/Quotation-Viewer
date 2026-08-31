@@ -85,6 +85,12 @@ export const OPS_CHECKS: OpsCheck[] = [
     impact: "清原式スクリーニング",
   },
   {
+    // 2026-08-29 追加。JPXサイトには直近6週分しか残らず、止まる = 過去が消える (日証金と同型)
+    key: "investor_flows", label: "投資部門別売買状況", producer: "cron/investor-flows (金曜07:00)",
+    kind: "bq", ref: "investor_flows", dateCol: "weekEnd", cadence: "weekly", maxLagDays: 12,
+    impact: "外国人・個人・信託などの週次需給。H04-H09の検定と将来の需給分析の土台",
+  },
+  {
     // 2026-08-28: 3ヶ月放置が発覚 (581A等の新規上場銘柄がコード表示になる原因)。
     // 週次cron化と同時に監視対象へ。
     key: "stock_master", label: "銘柄マスタ (名前解決)", producer: "cron/stock-master (日曜08:00)",

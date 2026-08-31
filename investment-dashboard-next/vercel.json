@@ -179,6 +179,10 @@
       "schedule": "0 23 * * 6"
     },
     {
+      "path": "/api/cron/investor-flows",
+      "schedule": "0 22 * * 4"
+    },
+    {
       "path": "/api/cron/walkforward",
       "schedule": "0 0 * * 6"
     }

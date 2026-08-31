@@ -81,6 +81,17 @@ const P: Predicate[] = [
   { key: "vsnk_2", label: "日経比-2%超(独歩安)", sql: "vsNikkeiPct <= -2" },
   { key: "nk_up", label: "日経+1%超(地合い良)", sql: "nikkeiChangePct >= 1" },
   { key: "nk_dn", label: "日経-1%超(地合い悪)", sql: "nikkeiChangePct <= -1" },
+  // ── セクター比 (2026-08-04 に業種マップ修復。coverage 3.4%→46.6%。今回が初採掘) ──
+  { key: "vssec2", label: "セクター比+2%超(業界内で選好)", sql: "vsSectorPct >= 2" },
+  { key: "vssec_2", label: "セクター比-2%超(業界内で見放)", sql: "vsSectorPct <= -2" },
+  // ── 需給 (日証金、2023-09以降。単独検定は全滅したが【掛け合わせ】での復活を試す。
+  //     2026-08-29 ユーザー提案: 単独で潰れた条件も複数掛けなら純度が上がる可能性) ──
+  { key: "dtc5", label: "買い建て厚い(出来高5日分超)", sql: "dtc >= 5" },
+  { key: "dtc10", label: "買い建て極厚(出来高10日分超)", sql: "dtc >= 10" },
+  { key: "loan_surge", label: "買い残5日+30%超(群衆流入)", sql: "loanChg5 >= 30" },
+  { key: "loan_purge", label: "買い残ピーク比-30%(整理済み)", sql: "loanVsPeak <= -30" },
+  { key: "mr_hi", label: "貸借倍率10超(買い一辺倒)", sql: "marginRatio >= 10" },
+  { key: "mr_lo", label: "貸借倍率1未満(売り長)", sql: "marginRatio < 1" },
 ];
 const pmap = new Map(P.map((p) => [p.key, p]));
 const IMPLIES: [string, string][] = [
@@ -88,11 +99,13 @@ const IMPLIES: [string, string][] = [
   ["gu2","gu1"],["gd2","gd1"],
   ["vol10","vol5"],["vol10","vol3"],["vol10","vol2"],["vol5","vol3"],["vol5","vol2"],["vol3","vol2"],
   ["hi60","hi20"],["lo60","lo20"],["atr8","atr5"],
+  ["dtc10","dtc5"],
 ];
 const CONTRA: [string, string][] = [
   ["px_low","px_mid"],["rsi_ob","rsi_os"],["st3u","st3d"],["hi60","lo60"],["hi20","lo20"],
   ["ret20_up","ret20_dn"],["up5","dn5"],["up3","dn3"],["up2","dn2"],["gu2","gd2"],["gu1","gd1"],
   ["nk_up","nk_dn"],["vsnk2","vsnk_2"],["close_hi","close_lo"],
+  ["vssec2","vssec_2"],["mr_hi","mr_lo"],["loan_surge","loan_purge"],
 ];
 const badPair = (keys: string[]) => {
   const s = new Set(keys);
@@ -118,11 +131,23 @@ const TARGETS: Target[] = [
   { id: "surge", table: "pattern_candidates_surge", outcomeSql: "IF(nextC2C >= 8, 1, 0)",    valueSql: "nextC2C",   horizon: 1,  minDays: 40, minRows: 300, minEvents: 15, cap: 30 },
 ];
 const SRC_FOR = (t: Target) => {
-  const notNull = t.id === "day" ? "nextO2C IS NOT NULL"
-    : t.id === "mid5" ? "fwd5dPct IS NOT NULL"
-    : t.id === "mid20" ? "fwd20dPct IS NOT NULL"
-    : "nextC2C IS NOT NULL AND ABS(nextC2C) <= 100";
-  return `(SELECT * FROM \`${BQ_PROJECT}.${BQ_DATASET}.daily_features_labeled\` WHERE ${SANITY} AND ${notNull})`;
+  const notNull = t.id === "day" ? "l.nextO2C IS NOT NULL"
+    : t.id === "mid5" ? "l.fwd5dPct IS NOT NULL"
+    : t.id === "mid20" ? "l.fwd20dPct IS NOT NULL"
+    : "l.nextC2C IS NOT NULL AND ABS(l.nextC2C) <= 100";
+  // 需給 (日証金) を LEFT JOIN で添える。margin_panel の entryDate は
+  // 「残高の公表後に建てられる最初の日」なので、そのまま date に合わせれば先読みしない。
+  // 2023-09以前は NULL になり、需給述語は単に発火しない (行は落とさない)。
+  return `(
+    SELECT l.*, m.dtc, m.loanChg5, m.marginRatio, m.loanVsPeak
+    FROM \`${BQ_PROJECT}.${BQ_DATASET}.daily_features_labeled\` l
+    LEFT JOIN (
+      SELECT entryDate, ticker,
+             loanDaysToCover AS dtc, loanChg5Pct AS loanChg5,
+             ratio AS marginRatio, loanVsPeak60Pct AS loanVsPeak
+      FROM \`${BQ_PROJECT}.${BQ_DATASET}.margin_panel\`
+    ) m ON m.entryDate = l.date AND m.ticker = l.ticker
+    WHERE ${SANITY.replace(/\b(close|dayChangePct|volumeRatio|atrPct14)\b/g, "l.$1")} AND ${notNull})`;
 };
 
 interface Won {
@@ -169,7 +194,7 @@ async function mineTarget(tg: Target): Promise<Won[]> {
             SUM(IF(f.nextC2C <= -8, 1, 0)) crashn,
             APPROX_QUANTILES(f.turnover/1e6,100)[OFFSET(50)] turnm
           FROM ${SRC} f JOIN ${BASE} b USING(date)
-          WHERE ${where.replace(/\b(dayChangePct|gapPct|volumeRatio|streak|isHigh60|isLow60|isHigh20|isLow20|rangePosClose|close|atrPct14|ret20dPct|ret5dPct|rsi14|vsNikkeiPct|nikkeiChangePct)\b/g, "f.$1")}
+          WHERE ${where.replace(/\b(dayChangePct|gapPct|volumeRatio|streak|isHigh60|isLow60|isHigh20|isLow20|rangePosClose|close|atrPct14|ret20dPct|ret5dPct|rsi14|vsNikkeiPct|nikkeiChangePct|vsSectorPct|dtc|loanChg5|marginRatio|loanVsPeak)\b/g, "f.$1")}
           GROUP BY f.date
         ) GROUP BY 1`;
       });
@@ -190,10 +215,20 @@ async function mineTarget(tg: Target): Promise<Won[]> {
     const t = r.ex / (r.sd / Math.sqrt(dEff));
     if (Math.abs(t) >= 1.5 && r.n >= tg.minRows) scored.push({ key: r.keys[0], t });
   }
-  // 組合せ爆発の抑制: |t| 上位16述語のみ展開 (16C2+16C3=680通り)
+  // 組合せ爆発の抑制: |t| 上位16述語のみ展開
   scored.sort((a, b) => Math.abs(b.t) - Math.abs(a.t));
   const promising = scored.slice(0, 16).map((x) => x.key);
-  console.log(`  兆しのある単独述語: ${scored.length}/${P.length} → 上位${promising.length}を展開`);
+  // 2026-08-29: 需給・セクター述語は【単独の強さを問わず】展開に加える。
+  // 検定20本で「単独では効かない」ことが確定しているが、今回の目的はまさに
+  // 「単独で死んだ条件が掛け合わせで生き返るか」のテストだから。
+  // 組合せ数は増える (最大24C2+24C3≈2,300) が、多重性の代償は
+  // t>=3関門 + 前後半一致 + 四半期一致 + 孵化 (未来データでの生存) が払う。
+  const NEW_KEYS = ["vssec2", "vssec_2", "dtc5", "dtc10", "loan_surge", "loan_purge", "mr_hi", "mr_lo"];
+  for (const k of NEW_KEYS) {
+    const r = singles.get(k);
+    if (r && r.n >= tg.minRows / 2 && !promising.includes(k)) promising.push(k);
+  }
+  console.log(`  兆しのある単独述語: ${scored.length}/${P.length} → 展開セット${promising.length} (需給・セクターは強制参加)`);
 
   const combos: string[][] = [];
   for (let i = 0; i < promising.length; i++)

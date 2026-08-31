@@ -43,7 +43,10 @@ const snaps = cdx.slice(1).map((r) => r[1]);
 console.log(`🌊 投資部門別バックフィル  スナップショット ${snaps.length}件 (${FROM_YEAR}〜)  間隔${DELAY}ms`);
 
 // ── 2. 各スナップショットから週次valファイルのURLを収集 ──
-const fileUrls = new Map<string, string>();   // ファイル名 → wayback URL (新しいスナップショット優先)
+// wayURL (スナップショット時刻のURL) と origURL (JPX上の元URL) を両方持つ。
+// 元URLは、失敗時に「そのファイル自体がいつ保存されたか」をCDXで引き直すのに使う。
+interface FileRef { way: string; orig: string }
+const fileUrls = new Map<string, FileRef>();
 let snapDone = 0, snapFail = 0;
 for (const ts of snaps) {
   try {
@@ -51,9 +54,10 @@ for (const ts of snaps) {
     if (!res.ok) { snapFail++; continue; }
     const html = await res.text();
     for (const m of html.matchAll(/href="([^"]*stock_val_1_(\d{6})\.xls)"/g)) {
-      const path = m[1].startsWith("http") ? m[1] : `https://www.jpx.co.jp${m[1].replace(/^\/web\/\d+[a-z_]*\//, "").replace(/^https?:\/\/[^/]*jpx\.co\.jp/, "")}`;
-      const clean = path.includes("jpx.co.jp") ? path : `https://www.jpx.co.jp${m[1]}`;
-      fileUrls.set(`stock_val_1_${m[2]}.xls`, `https://web.archive.org/web/${ts}id_/${clean}`);
+      // id_ 付きスナップショットでは href が元パスのまま残る
+      const rel = m[1].replace(/^https?:\/\/web\.archive\.org\/web\/\d+[a-z_]*\//, "").replace(/^https?:\/\/[^/]*jpx\.co\.jp/, "");
+      const orig = rel.startsWith("http") ? rel : `https://www.jpx.co.jp${rel.startsWith("/") ? rel : "/" + rel}`;
+      fileUrls.set(`stock_val_1_${m[2]}.xls`, { way: `https://web.archive.org/web/${ts}id_/${orig}`, orig });
     }
     snapDone++;
   } catch { snapFail++; }
@@ -67,30 +71,88 @@ try {
   const res = await fetch(`https://www.${PAGE}`, { headers: UA });
   const html = await res.text();
   for (const m of html.matchAll(/href="([^"]*stock_val_1_(\d{6})\.xls)"/g)) {
-    fileUrls.set(`stock_val_1_${m[2]}.xls`, `https://www.jpx.co.jp${m[1]}`);
+    const orig = `https://www.jpx.co.jp${m[1]}`;
+    fileUrls.set(`stock_val_1_${m[2]}.xls`, { way: orig, orig });
   }
 } catch { /* 現行サイトが落ちていてもWayback分で続行 */ }
+// ── 2b. 決定打: att配下にアーカイブされた stock_val_1_*.xls を CDX で直接列挙 ──
+// indexスナップショット経由では「その日リンクされていたファイル」しか見えないが、
+// こちらは「Waybackが保存したファイルすべて」が出る。
+try {
+  const u = `https://web.archive.org/cdx/search/cdx?url=jpx.co.jp/markets/statistics-equities/investor-type/*&output=json&filter=statuscode:200&collapse=urlkey&limit=5000`;
+  const res = await fetch(u, { headers: UA });
+  const text = await res.text();
+  if (res.ok && text.trimStart().startsWith("[")) {
+    const j = JSON.parse(text) as string[][];
+    let added = 0;
+    for (const row of j.slice(1)) {
+      const [, ts, original] = row;
+      const m = original?.match(/stock_val_1_(\d{6})\.xls/);
+      if (!m) continue;
+      const name = `stock_val_1_${m[1]}.xls`;
+      const orig = original.replace(/^http:/, "https:");
+      // 直接保存されたファイルはこちらを優先 (時刻がファイル自身のもの)
+      fileUrls.set(name, { way: `https://web.archive.org/web/${ts}id_/${orig}`, orig });
+      added++;
+    }
+    console.log(`  CDX直接列挙: ${added}件のvalファイルを発見`);
+  } else {
+    console.log(`  CDX直接列挙は失敗 (status=${res.status}) — スナップショット分のみで続行`);
+  }
+} catch (e) { console.log(`  CDX直接列挙エラー: ${(e as Error).message}`); }
+
 console.log(`  対象ファイル合計 ${fileUrls.size}件`);
 
 // ── 3. ファイルを取得してパース ──
+// 第1候補 (indexスナップショットと同時刻) が404のとき、
+// 【ファイルURL自体のCDX検索】でそのファイルが保存された時刻を引き直す。
+// indexページとファイル本体は別々の時刻にクロールされるため、これで拾える率が大きく上がる。
+async function fetchXls(url: string): Promise<Buffer | null> {
+  const res = await fetch(url, { headers: UA });
+  if (!res.ok) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 5000 || buf.slice(0, 5).toString().includes("<")) return null;   // HTMLエラーページ
+  return buf;
+}
+
+async function cdxLookup(orig: string): Promise<string | null> {
+  try {
+    const u = `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(orig)}&output=json&filter=statuscode:200&limit=3`;
+    const res = await fetch(u, { headers: UA });
+    const text = await res.text();
+    if (!res.ok || !text.trimStart().startsWith("[")) return null;
+    const j = JSON.parse(text) as string[][];
+    return j.length > 1 ? j[1][1] : null;
+  } catch { return null; }
+}
+
 const all: FlowRow[] = [];
-let ok = 0, fail = 0;
+let ok = 0, okViaCdx = 0, fail = 0;
 const names = [...fileUrls.keys()].sort();
 for (const name of names) {
-  const url = fileUrls.get(name)!;
+  const ref = fileUrls.get(name)!;
   try {
-    const res = await fetch(url, { headers: UA });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const rows = parseInvestorXls(Buffer.from(await res.arrayBuffer()), name);
-    if (rows.length === 0) throw new Error("0行");
+    let buf = await fetchXls(ref.way);
+    if (!buf && ref.way !== ref.orig) {
+      await sleep(DELAY);
+      const ts = await cdxLookup(ref.orig);
+      if (ts) {
+        await sleep(DELAY);
+        buf = await fetchXls(`https://web.archive.org/web/${ts}id_/${ref.orig}`);
+        if (buf) okViaCdx++;
+      }
+    }
+    if (!buf) throw new Error("スナップショットに保存なし");
+    const rows = parseInvestorXls(buf, name);
+    if (rows.length === 0) throw new Error("0行 (形式が違う?)");
     all.push(...rows);
     ok++;
   } catch (e) {
     fail++;
     console.log(`\n  ⚠ ${name}: ${(e as Error).message}`);
   }
-  process.stdout.write(`\r  取得 ${ok + fail}/${names.length}  成功${ok} 失敗${fail}  累計${all.length}行   `);
-  await sleep(url.includes("web.archive.org") ? DELAY : 400);
+  process.stdout.write(`\r  取得 ${ok + fail}/${names.length}  成功${ok} (うちCDX救済${okViaCdx}) 失敗${fail}  累計${all.length}行   `);
+  await sleep(ref.way.includes("web.archive.org") ? DELAY : 400);
 }
 console.log("");
 

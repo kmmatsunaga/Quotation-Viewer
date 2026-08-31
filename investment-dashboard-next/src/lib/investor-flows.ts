@@ -42,9 +42,12 @@ const SECTIONS: Record<string, string> = {
   "TSE Standard": "standard",
   "TSE Growth": "growth",
   "Tokyo & Nagoya": "tokyo_nagoya",
-  // 市場再編前 (〜2022/4) のシート名
-  "TSE 1st Section": "prime",
-  "TSE1st": "prime",
+  // 市場再編前 (〜2022/4) のシート名 (2019年の実ファイルで確認: TSE 1st / TSE 2nd / TSE Mothers / TSE JASDAQ)
+  // 一部→prime, 二部→standard, マザーズ→growth に接木する (連続性のための慣例的な対応)
+  "TSE 1st": "prime",
+  "TSE 2nd": "standard",
+  "TSE Mothers": "growth",
+  "TSE JASDAQ": "jasdaq",
 };
 
 /** 全角スペース含む空白を除去 */

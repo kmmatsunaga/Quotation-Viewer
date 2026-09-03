@@ -162,12 +162,15 @@ export async function GET(req: NextRequest) {
 
       // ── 4. 終了判定 ──
       const finished = today >= game.endDate;
-      await gref.set({
+      // ⚠ set({merge:true}) は【深いマージ】で、メモリ上で delete したポジションが
+      //   Firestore に残り続ける (ゴースト保有)。イナズマが15銘柄抱えた事故の原因
+      //   (2026-09-01 発覚)。update() は指定パスの値を丸ごと置換するのでこちらを使う。
+      await gref.update({
         players: game.players,
         tickCount: game.tickCount + 1,
         lastTickDate: today,
         ...(finished ? { status: "finished", finishedAt: new Date().toISOString(), finalNavs: navs } : {}),
-      }, { merge: true });
+      });
 
       results.push({ game: game.name, today, filled, rejected, botOrders, navs, finished });
     }

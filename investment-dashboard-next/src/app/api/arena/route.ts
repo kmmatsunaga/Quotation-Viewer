@@ -1,7 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
+import { BigQuery } from "@google-cloud/bigquery";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 import { getJpNameMap } from "@/lib/jp-stocks-cache";
 import { DEFAULT_ROSTER, type ArenaGame, type ArenaOrder, type PlayerState } from "@/lib/arena";
+
+const BQ_PROJECT = "booking-data-388605";
+
+/** 保有銘柄の直近終値をまとめて引く (盤面のプラマイ表示用) */
+async function fetchLatestCloses(tickers: string[]): Promise<Record<string, { close: number; date: string }>> {
+  if (tickers.length === 0) return {};
+  try {
+    const raw = process.env.BQ_SERVICE_ACCOUNT_JSON;
+    if (!raw) return {};
+    const bq = new BigQuery({ projectId: BQ_PROJECT, credentials: JSON.parse(raw) });
+    const [rows] = await bq.query({
+      query: `
+        SELECT ticker, close, FORMAT_DATE('%Y-%m-%d', date) AS d
+        FROM (
+          SELECT ticker, close, date,
+                 ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) AS rn
+          FROM \`${BQ_PROJECT}.cavka.daily_features\`
+          WHERE ticker IN UNNEST(@t)
+            AND date >= DATE_SUB(CURRENT_DATE('Asia/Tokyo'), INTERVAL 10 DAY)
+        ) WHERE rn = 1`,
+      params: { t: tickers },
+    });
+    return Object.fromEntries(
+      (rows as { ticker: string; close: number; d: string }[]).map((r) => [r.ticker, { close: r.close, date: r.d }]),
+    );
+  } catch {
+    return {};   // 価格が引けなくても盤面は出す (プラマイが「—」になるだけ)
+  }
+}
 
 /**
  * ⚔ Arena API
@@ -55,15 +85,20 @@ export async function GET(req: NextRequest) {
   if (!gdoc.exists) return NextResponse.json({ error: "not found" }, { status: 404 });
   const game = gdoc.data() as ArenaGame;
 
-  const [navSnap, tradesSnap, ordersSnap] = await Promise.all([
+  const heldTickers = [...new Set(
+    Object.values(game.players).flatMap((p) => Object.keys(p?.positions ?? {})),
+  )];
+  const [navSnap, tradesSnap, ordersSnap, prices] = await Promise.all([
     gref.collection("nav").orderBy("date").get(),
     gref.collection("trades").orderBy("date", "desc").limit(120).get(),
     gref.collection("orders").where("status", "==", "pending").get(),
+    fetchLatestCloses(heldTickers),
   ]);
 
   return NextResponse.json({
     ok: true,
     game: { id: gameId, ...game },
+    prices,   // ticker → { close, date }: 盤面の現在値・プラマイ表示用
     navHistory: navSnap.docs.map((d) => d.data()),
     trades: tradesSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     pendingOrders: ordersSnap.docs.map((d) => ({ id: d.id, ...d.data() })),

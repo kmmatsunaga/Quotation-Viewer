@@ -58,6 +58,7 @@ export default function ArenaPage() {
   const { user } = useAuth();
   const [games, setGames] = useState<GameSummary[]>([]);
   const [game, setGame] = useState<Game | null>(null);
+  const [prices, setPrices] = useState<Record<string, { close: number; date: string }>>({});
   const [nav, setNav] = useState<NavPoint[]>([]);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [pending, setPending] = useState<Trade[]>([]);
@@ -87,7 +88,7 @@ export default function ArenaPage() {
   const loadGame = useCallback(async (id: string) => {
     const r = await authed(`/api/arena?gameId=${id}`);
     const j = await r.json();
-    if (j.ok) { setGame(j.game); setNav(j.navHistory); setTrades(j.trades); setPending(j.pendingOrders); }
+    if (j.ok) { setGame(j.game); setPrices(j.prices ?? {}); setNav(j.navHistory); setTrades(j.trades); setPending(j.pendingOrders); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authed]);
 
@@ -231,18 +232,52 @@ export default function ArenaPage() {
             <div className="rounded-lg px-3 py-2.5 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(0,240,255,0.15)" }}>
               <div className="text-[12px] font-semibold">{selPlayer.emoji} {selPlayer.label}</div>
               <div className="text-[10px] text-[var(--color-text-secondary)] mb-2">{selPlayer.bio}</div>
-              <div className="text-[11px]" style={MONO}>現金 {yen(Math.round(selState.cash))}</div>
-              {Object.entries(selState.positions).length > 0 && (
-                <div className="mt-1">
-                  {Object.entries(selState.positions).map(([t, p]) => (
-                    <div key={t} className="text-[11px] py-0.5 border-b border-white/5">
-                      <span className="font-semibold">{p.name}</span>
-                      <span className="text-[10px] text-[var(--color-text-secondary)] ml-1" style={MONO}>{t}</span>
-                      <span className="ml-2" style={MONO}>{p.shares}株 @{Math.round(p.avgCost).toLocaleString()}円</span>
+              {(() => {
+                const rows = Object.entries(selState.positions).map(([t, p]) => {
+                  const cur = prices[t]?.close ?? null;
+                  const mv = cur != null ? p.shares * cur : null;
+                  const pnl = cur != null ? (cur - p.avgCost) * p.shares : null;
+                  const pnlPct = cur != null ? (cur / p.avgCost - 1) * 100 : null;
+                  return { t, p, cur, mv, pnl, pnlPct };
+                });
+                const mvSum = rows.reduce((a, r) => a + (r.mv ?? r.p.shares * r.p.avgCost), 0);
+                const pnlSum = rows.reduce((a, r) => a + (r.pnl ?? 0), 0);
+                return (
+                  <>
+                    <div className="text-[11px] flex gap-4 flex-wrap" style={MONO}>
+                      <span>現金 {yen(Math.round(selState.cash))}</span>
+                      {rows.length > 0 && <span>保有評価 {yen(Math.round(mvSum))}</span>}
+                      {rows.length > 0 && (
+                        <span style={{ color: pnlSum >= 0 ? "#4ade80" : "#f87171" }}>
+                          評価損益 {pnlSum >= 0 ? "+" : ""}{yen(Math.round(pnlSum))}
+                        </span>
+                      )}
                     </div>
-                  ))}
-                </div>
-              )}
+                    {rows.length > 0 && (
+                      <div className="mt-1.5">
+                        <div className="hidden md:grid grid-cols-[1fr_90px_90px_110px_130px] gap-1 text-[9px] text-[var(--color-text-secondary)] pb-0.5 border-b border-white/10">
+                          <span>銘柄</span><span className="text-right">取得</span><span className="text-right">現在値</span>
+                          <span className="text-right">評価額</span><span className="text-right">損益</span>
+                        </div>
+                        {rows.map(({ t, p, cur, mv, pnl, pnlPct }) => (
+                          <div key={t} className="md:grid md:grid-cols-[1fr_90px_90px_110px_130px] gap-1 text-[11px] py-1 border-b border-white/5 items-baseline">
+                            <div className="min-w-0">
+                              <span className="font-semibold">{p.name}</span>
+                              <span className="text-[9px] text-[var(--color-text-secondary)] ml-1" style={MONO}>{t} / {p.shares}株</span>
+                            </div>
+                            <div className="text-right" style={MONO}>@{Math.round(p.avgCost).toLocaleString()}</div>
+                            <div className="text-right" style={MONO}>{cur != null ? Math.round(cur).toLocaleString() : "—"}</div>
+                            <div className="text-right" style={MONO}>{mv != null ? Math.round(mv).toLocaleString() + "円" : "—"}</div>
+                            <div className="text-right font-semibold" style={{ ...MONO, color: pnl == null ? undefined : pnl >= 0 ? "#4ade80" : "#f87171" }}>
+                              {pnl != null ? `${pnl >= 0 ? "+" : ""}${Math.round(pnl).toLocaleString()}円 (${pnlPct! >= 0 ? "+" : ""}${pnlPct!.toFixed(1)}%)` : "—"}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <div className="text-[11px] font-semibold mt-2 mb-1">売買日誌</div>
               {selTrades.length === 0 && <div className="text-[10px] text-[var(--color-text-secondary)]">まだ売買なし</div>}
               {selTrades.slice(0, 15).map((t) => (

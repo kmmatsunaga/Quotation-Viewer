@@ -48,6 +48,10 @@ export const DEFAULT_ROSTER: ArenaPlayer[] = [
     bio: "流動性の条件だけ見て、あとはランダムに5銘柄。統制群。彼に勝てなければ戦略に意味はない",
   },
   {
+    id: "gachiho", label: "ガチホくん", emoji: "🐢", kind: "bot",
+    bio: "毎晩、短期候補の1位を24万円ずつ買い足し、ラウンド終了まで絶対に売らない。イナズマのバグ (売り忘れて買い続けた) から生まれたキャラ。回転ゼロで候補リストの「入口の価値」だけを測る",
+  },
+  {
     id: "cavka", label: "Cavka", emoji: "🐦", kind: "claude",
     bio: "セッション参戦型。ユーザーと話すときに市場を見て、理由を書き残しながら注文する生身のプレイヤー",
   },
@@ -286,9 +290,27 @@ export function saikoroBot(ctx: BotContext): BotIntent[] {
   return intents;
 }
 
+export function gachihoBot(ctx: BotContext): BotIntent[] {
+  // 毎晩、まだ持っていない短期候補の最上位を【元手の8% (固定額)】だけ買う。売らない。
+  // レバレッジは効かない: 現金が尽きたら (1口分を切ったら) 静かに満タンで待つ。
+  const slice = ctx.game.capital * 0.08;
+  if (ctx.state.cash < slice) return [];
+  const pick = ctx.shortPicks.find((p) => !ctx.state.positions[p.ticker]);
+  if (!pick) return [];
+  const close = ctx.closes.get(pick.ticker);
+  if (!close || close <= 0) return [];
+  const shares = Math.floor(slice / close);
+  if (shares <= 0) return [];
+  return [{
+    ticker: pick.ticker, name: pick.name, side: "buy", shares,
+    reasons: [pick.reasons[0] ?? "短期候補1位", "🐢 買ったら売らない (宣言)。回転ゼロで入口の価値だけを測る"],
+  }];
+}
+
 export const BOT_BRAINS: Record<string, (ctx: BotContext) => BotIntent[]> = {
   kiyohara: kiyoharaBot,
   inazuma: inazumaBot,
   noppo: noppoBot,
   saikoro: saikoroBot,
+  gachiho: gachihoBot,
 };

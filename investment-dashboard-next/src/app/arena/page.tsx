@@ -31,6 +31,7 @@ interface GameSummary { id: string; name: string; startDate: string; endDate: st
 const COLORS: Record<string, string> = {
   you: "#00f0ff", kiyohara: "#4ade80", inazuma: "#facc15",
   noppo: "#a78bfa", saikoro: "#f87171", cavka: "#f472b6",
+  gachiho: "#fb923c",
 };
 
 function yen(v: number): string { return v.toLocaleString() + "円"; }

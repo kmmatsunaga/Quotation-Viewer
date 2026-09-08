@@ -13,13 +13,13 @@ import { useAuth } from "@/lib/auth-context";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
-interface Player { id: string; label: string; emoji: string; kind: string; bio: string }
+interface Player { id: string; label: string; emoji: string; kind: string; bio: string; species?: string }
 interface Position { shares: number; avgCost: number; name: string }
-interface PlayerState { cash: number; positions: Record<string, Position> }
+interface PlayerState { cash: number; positions: Record<string, Position>; memo?: { eliminated?: string } }
 interface Game {
   id: string; name: string; startDate: string; endDate: string; capital: number;
   status: string; roster: Player[]; players: Record<string, PlayerState>;
-  lastTickDate?: string;
+  lastTickDate?: string; mode?: string;
 }
 interface NavPoint { date: string; navs: Record<string, number> }
 interface Trade {
@@ -33,6 +33,19 @@ const COLORS: Record<string, string> = {
   noppo: "#a78bfa", saikoro: "#f87171", cavka: "#f472b6",
   gachiho: "#fb923c",
 };
+
+/** 🏟 百人組手: 流派ごとの表示メタ */
+const SPECIES: Record<string, { label: string; emoji: string; color: string }> = {
+  kaiten:   { label: "回転流",     emoji: "⚡", color: "#facc15" },
+  swing:    { label: "スイング流", emoji: "🏄", color: "#38bdf8" },
+  gachiho:  { label: "ガチホ流",   emoji: "🐢", color: "#fb923c" },
+  trend:    { label: "トレンド流", emoji: "🌱", color: "#4ade80" },
+  value:    { label: "バリュー流", emoji: "🏔", color: "#a78bfa" },
+  gyaku:    { label: "逆張り流",   emoji: "🙃", color: "#f87171" },
+  shiodoki: { label: "潮読み流",   emoji: "🌊", color: "#2dd4bf" },
+  saikoro:  { label: "サイコロ軍団", emoji: "🎲", color: "#9ca3af" },
+};
+const playerColor = (p: Player) => COLORS[p.id] ?? (p.species ? SPECIES[p.species]?.color : undefined) ?? "#888";
 
 function yen(v: number): string { return v.toLocaleString() + "円"; }
 
@@ -49,7 +62,11 @@ function NavChart({ history, roster, capital }: { history: NavPoint[]; roster: P
       <line x1={PAD} x2={W - PAD} y1={y(capital)} y2={y(capital)} stroke="rgba(255,255,255,0.15)" strokeDasharray="4 4" />
       {roster.map((p) => {
         const pts = history.map((h, i) => `${x(i)},${y(h.navs[p.id] ?? capital)}`).join(" ");
-        return <polyline key={p.id} points={pts} fill="none" stroke={COLORS[p.id] ?? "#888"} strokeWidth={p.id === "you" ? 2.5 : 1.5} opacity={p.id === "you" ? 1 : 0.8} />;
+        const hero = p.id === "you" || p.id === "cavka";
+        const battle = roster.length > 20;
+        return <polyline key={p.id} points={pts} fill="none" stroke={playerColor(p)}
+          strokeWidth={p.id === "you" ? 2.5 : hero ? 2 : battle ? 0.8 : 1.5}
+          opacity={hero ? 1 : battle ? 0.35 : 0.8} />;
       })}
     </svg>
   );
@@ -69,6 +86,8 @@ export default function ArenaPage() {
   const [orderSide, setOrderSide] = useState<"buy" | "sell">("buy");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);           // 百人組手: 全員表示
+  const [speciesFilter, setSpeciesFilter] = useState<string | null>(null);
 
   const authed = useCallback(async (path: string, init?: RequestInit) => {
     const token = await user?.getIdToken();
@@ -95,12 +114,12 @@ export default function ArenaPage() {
 
   useEffect(() => { void loadList(); }, [loadList]);
 
-  const createGame = async () => {
+  const createGame = async (mode?: string) => {
     setBusy(true);
     try {
-      const r = await authed("/api/arena", { method: "POST", body: JSON.stringify({ action: "create", capital: 3_000_000, months: 3 }) });
+      const r = await authed("/api/arena", { method: "POST", body: JSON.stringify({ action: "create", capital: 3_000_000, months: 3, ...(mode ? { mode } : {}) }) });
       const j = await r.json();
-      if (j.ok) { setMsg("新ラウンド開始! 明日の寄りから約定が始まります"); await loadList(); await loadGame(j.gameId); }
+      if (j.ok) { setMsg(mode === "battle100" ? "🏟 百人組手、開幕! 明日の寄りから102名の生存競争が始まります" : "新ラウンド開始! 明日の寄りから約定が始まります"); await loadList(); await loadGame(j.gameId); }
       else setMsg(j.error ?? "作成失敗");
     } finally { setBusy(false); }
   };
@@ -125,6 +144,10 @@ export default function ArenaPage() {
   const ranking = game
     ? [...game.roster].sort((a, b) => (latestNavs[b.id] ?? game.capital) - (latestNavs[a.id] ?? game.capital))
     : [];
+  const battle = game?.mode === "battle100";
+  const isDead = (id: string) => Boolean(game?.players[id]?.memo?.eliminated);
+  const survivors = battle ? ranking.filter((p) => p.kind === "bot" && !isDead(p.id)).length : 0;
+  const deadCount = battle ? ranking.filter((p) => p.kind === "bot" && isDead(p.id)).length : 0;
   const selPlayer = game?.roster.find((p) => p.id === sel);
   const selState = sel && game ? game.players[sel] : null;
   const selTrades = trades.filter((t) => t.playerId === sel);
@@ -133,9 +156,13 @@ export default function ArenaPage() {
     <div className="max-w-5xl mx-auto px-4 py-6">
       <div className="flex items-center gap-3 flex-wrap mb-1">
         <h1 className="text-[18px] font-bold">⚔ Cavka Arena</h1>
-        <button onClick={createGame} disabled={busy}
+        <button onClick={() => createGame()} disabled={busy}
           className="text-[11px] px-3 py-1 rounded" style={{ background: "rgba(0,240,255,0.12)", color: "var(--color-accent, #00f0ff)" }}>
           + 新ラウンド (300万・3ヶ月)
+        </button>
+        <button onClick={() => createGame("battle100")} disabled={busy}
+          className="text-[11px] px-3 py-1 rounded" style={{ background: "rgba(251,146,60,0.12)", color: "#fb923c" }}>
+          🏟 百人組手 (100体サバイバル)
         </button>
         {games.length > 1 && (
           <select className="text-[11px] px-2 py-1 rounded bg-transparent border border-white/10"
@@ -161,7 +188,82 @@ export default function ArenaPage() {
             {game.lastTickDate && <span className="ml-2">最終更新 {game.lastTickDate}</span>}
           </div>
 
+          {/* 百人組手: 流派スコアボード */}
+          {battle && (
+            <div className="rounded-lg px-3 py-2 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(251,146,60,0.20)" }}>
+              <div className="text-[11px] font-semibold mb-1.5">
+                🏟 生存 <span style={MONO}>{survivors}</span> / 退場 <span style={{ color: "#f87171", ...MONO }}>{deadCount}</span>
+                <span className="text-[var(--color-text-secondary)] font-normal ml-2">— 資産が元手の70%を割ると退場・清算</span>
+              </div>
+              <div className="flex gap-1.5 flex-wrap">
+                {Object.entries(SPECIES).map(([key, sp]) => {
+                  const members = ranking.filter((p) => p.species === key);
+                  if (members.length === 0) return null;
+                  const alive = members.filter((p) => !isDead(p.id)).length;
+                  const navsOf = members.map((p) => latestNavs[p.id] ?? game.capital).sort((a, b) => a - b);
+                  const median = navsOf[Math.floor(navsOf.length / 2)];
+                  const medPct = (median / game.capital - 1) * 100;
+                  const on = speciesFilter === key;
+                  return (
+                    <button key={key} onClick={() => setSpeciesFilter(on ? null : key)}
+                      className="text-[10px] px-2 py-1 rounded"
+                      style={{ background: on ? `${sp.color}33` : "rgba(255,255,255,0.04)", border: `1px solid ${on ? sp.color : "rgba(255,255,255,0.08)"}` }}>
+                      {sp.emoji}{sp.label} <span style={MONO}>{alive}/{members.length}</span>
+                      <span className="ml-1" style={{ ...MONO, color: medPct >= 0 ? "#4ade80" : "#f87171" }}>
+                        {medPct >= 0 ? "+" : ""}{medPct.toFixed(1)}%
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* リーダーボード */}
+          {battle ? (
+            <div className="rounded-lg px-3 py-1.5 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(255,255,255,0.08)" }}>
+              {(() => {
+                const filtered = speciesFilter ? ranking.filter((p) => p.species === speciesFilter || p.kind !== "bot") : ranking;
+                const rankOf = new Map(ranking.map((p, i) => [p.id, i + 1]));
+                const rows = showAll || speciesFilter ? filtered : (() => {
+                  const head = filtered.slice(0, 10);
+                  const tail = filtered.slice(-5).filter((p) => !head.includes(p));
+                  const heroes = filtered.filter((p) => (p.id === "you" || p.id === "cavka") && !head.includes(p) && !tail.includes(p));
+                  return [...head, ...heroes, ...tail];
+                })();
+                return (
+                  <>
+                    {rows.map((p) => {
+                      const v = latestNavs[p.id] ?? game.capital;
+                      const pnlPct = (v / game.capital - 1) * 100;
+                      const dead = isDead(p.id);
+                      const hero = p.id === "you" || p.id === "cavka";
+                      return (
+                        <button key={p.id} onClick={() => setSel(sel === p.id ? null : p.id)}
+                          className="w-full text-left grid grid-cols-[34px_1fr_110px_80px] gap-1 items-baseline py-[3px] border-b border-white/5"
+                          style={{ background: sel === p.id ? "rgba(0,240,255,0.08)" : undefined, opacity: dead ? 0.45 : 1 }}>
+                          <span className="text-[10px]" style={MONO}>{rankOf.get(p.id)}</span>
+                          <span className="text-[11px] truncate" style={{ fontWeight: hero ? 700 : 400, color: hero ? playerColor(p) : undefined }}>
+                            {dead ? "💀" : p.emoji} {p.label}
+                            {dead && <span className="text-[9px] ml-1 text-[var(--color-text-secondary)]">退場 {game.players[p.id]?.memo?.eliminated}</span>}
+                          </span>
+                          <span className="text-[11px] text-right" style={MONO}>{yen(Math.round(v))}</span>
+                          <span className="text-[11px] text-right font-semibold" style={{ ...MONO, color: pnlPct >= 0 ? "#4ade80" : "#f87171" }}>
+                            {pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {!speciesFilter && (
+                      <button onClick={() => setShowAll(!showAll)} className="w-full text-center text-[10px] py-1.5 text-[var(--color-text-secondary)]">
+                        {showAll ? "▲ 上位と下位だけ表示" : `▼ 全${ranking.length}名を表示`}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mb-3">
             {ranking.map((p, i) => {
               const v = latestNavs[p.id] ?? game.capital;
@@ -186,14 +288,23 @@ export default function ArenaPage() {
               );
             })}
           </div>
+          )}
 
           {/* 資産曲線 */}
           <div className="rounded-lg px-3 py-2 mb-3" style={{ background: "var(--bg-card)", border: "1px solid rgba(0,240,255,0.10)" }}>
             <NavChart history={nav} roster={game.roster} capital={game.capital} />
             <div className="flex gap-3 flex-wrap text-[10px] text-[var(--color-text-secondary)]">
-              {game.roster.map((p) => (
-                <span key={p.id}><span style={{ color: COLORS[p.id] }}>■</span> {p.emoji}{p.label}</span>
-              ))}
+              {battle
+                ? [
+                    <span key="you"><span style={{ color: COLORS.you }}>■</span> 🧑あなた</span>,
+                    <span key="cavka"><span style={{ color: COLORS.cavka }}>■</span> 🐦Cavka</span>,
+                    ...Object.entries(SPECIES).map(([k, sp]) => (
+                      <span key={k}><span style={{ color: sp.color }}>■</span> {sp.emoji}{sp.label}</span>
+                    )),
+                  ]
+                : game.roster.map((p) => (
+                    <span key={p.id}><span style={{ color: playerColor(p) }}>■</span> {p.emoji}{p.label}</span>
+                  ))}
             </div>
           </div>
 

@@ -6,6 +6,7 @@ import {
   type ArenaGame, type ArenaOrder, type BotContext, type DayPrice,
 } from "@/lib/arena";
 import { kiyoharaGate, buildKiyoharaList, type ScreenerEntry } from "@/lib/net-cash";
+import { battleBrain, isBattlePlayer, ELIMINATION_FLOOR } from "@/lib/arena-battle100";
 
 /**
  * GET /api/cron/arena-tick — ⚔ Arena の1営業日を進める
@@ -52,18 +53,31 @@ export async function GET(req: NextRequest) {
     const today = (dRow as { d: string }).d;
 
     const [pxRows] = await bq.query(`
-      SELECT ticker, close, openToClosePct, turnover
+      SELECT ticker, close, openToClosePct, turnover, dayChangePct
       FROM \`${P}.daily_features\`
       WHERE date = DATE('${today}') AND close IS NOT NULL AND close > 0`);
     const prices = new Map<string, DayPrice>();
     const closes = new Map<string, number>();
     const liquid: { ticker: string; name: string }[] = [];
-    for (const r of pxRows as { ticker: string; close: number; openToClosePct: number | null; turnover: number | null }[]) {
+    const worstToday: { ticker: string; dayChangePct: number }[] = [];
+    for (const r of pxRows as { ticker: string; close: number; openToClosePct: number | null; turnover: number | null; dayChangePct: number | null }[]) {
       const open = r.openToClosePct != null ? r.close / (1 + r.openToClosePct / 100) : r.close;
       prices.set(r.ticker, { open: Math.round(open * 10) / 10, close: r.close });
       closes.set(r.ticker, r.close);
-      if ((r.turnover ?? 0) >= 2e8 && r.close >= 100) liquid.push({ ticker: r.ticker, name: r.ticker });
+      if ((r.turnover ?? 0) >= 2e8 && r.close >= 100) {
+        liquid.push({ ticker: r.ticker, name: r.ticker });
+        if (r.dayChangePct != null && r.dayChangePct <= -4) worstToday.push({ ticker: r.ticker, dayChangePct: r.dayChangePct });
+      }
     }
+    worstToday.sort((a, b) => a.dayChangePct - b.dayChangePct);
+
+    // 潮読み流用: レジーム (60日安値銘柄の割合)
+    let regimeLow60: number | null = null;
+    try {
+      const rg = await db.collection("meta").doc("regime_gauge").get();
+      const v = rg.data()?.low60Pct;
+      if (typeof v === "number") regimeLow60 = v;
+    } catch { /* 取れなくても他流派は動く */ }
 
     // ── アクティブなゲームを収集 ──
     // collectionGroup + where はコレクショングループ用インデックスが必要で、
@@ -138,18 +152,29 @@ export async function GET(req: NextRequest) {
 
       // ── 2. ボットの思考 → 明日の注文 ──
       let botOrders = 0;
+      const liquidNamed = liquid.map((l) => ({ ticker: l.ticker, name: nameFix.get(l.ticker) ?? l.ticker }));
+      const worstNamed = worstToday.slice(0, 20).map((w) => ({ ...w, name: nameFix.get(w.ticker) ?? w.ticker }));
+      const pendingWrites: Record<string, unknown>[] = [];
       for (const player of game.roster) {
         if (player.kind !== "bot") continue;
-        const brain = BOT_BRAINS[player.id];
         const state = game.players[player.id];
-        if (!brain || !state) continue;
+        if (!state) continue;
+        if ((state.memo as { eliminated?: string }).eliminated) continue;   // 💀 退場者は動かない
+        const brain = BOT_BRAINS[player.id] ?? (isBattlePlayer(player) ? battleBrain.bind(null, player) : null);
+        if (!brain) continue;
         const ctx: BotContext = {
           game, state, nav: navOf(state, closes), today, tickCount: game.tickCount,
           closes, shortPicks, midPicks, kiyoharaPicks,
-          liquidUniverse: liquid.map((l) => ({ ticker: l.ticker, name: nameFix.get(l.ticker) ?? l.ticker })),
+          liquidUniverse: liquidNamed, worstToday: worstNamed, regimeLow60,
         };
         const orders = intentsToOrders(brain(ctx), ctx, player.id);
-        for (const o of orders) { await gref.collection("orders").add(o); botOrders++; }
+        for (const o of orders) { pendingWrites.push(o as unknown as Record<string, unknown>); botOrders++; }
+      }
+      // 100体規模でも間に合うようバッチ書き込み (逐次addだと1件ずつ往復してしまう)
+      for (let i = 0; i < pendingWrites.length; i += 400) {
+        const batch = db.batch();
+        for (const o of pendingWrites.slice(i, i + 400)) batch.set(gref.collection("orders").doc(), o);
+        await batch.commit();
       }
 
       // ── 3. 時価評価 → 資産曲線 ──
@@ -159,6 +184,32 @@ export async function GET(req: NextRequest) {
         if (st) navs[p.id] = navOf(st, closes);
       }
       await gref.collection("nav").doc(today).set({ date: today, navs, at: new Date().toISOString() });
+
+      // ── 3.5 サバイバル判定 (百人組手モード): 元手の70%を割ったボットは退場 ──
+      let eliminated = 0;
+      if ((game as unknown as { mode?: string }).mode === "battle100") {
+        const floor = game.capital * ELIMINATION_FLOOR;
+        const elimBatch = db.batch();
+        for (const p of game.roster) {
+          if (p.kind !== "bot") continue;   // 人間とCavkaは退場制の対象外 (見届け役)
+          const st = game.players[p.id];
+          const memoE = st?.memo as { eliminated?: string } | undefined;
+          if (!st || !memoE || memoE.eliminated) continue;
+          if ((navs[p.id] ?? game.capital) < floor) {
+            memoE.eliminated = today;
+            eliminated++;
+            // 全ポジションを清算に出す (翌朝の寄りで換金して確定)
+            for (const [t, pos] of Object.entries(st.positions)) {
+              elimBatch.set(gref.collection("orders").doc(), {
+                playerId: p.id, ticker: t, name: pos.name, side: "sell", shares: pos.shares,
+                reasons: [`💀 退場 (資産が元手の${Math.round(ELIMINATION_FLOOR * 100)}%を割った) — 清算`],
+                placedAt: new Date().toISOString(), status: "pending",
+              });
+            }
+          }
+        }
+        if (eliminated > 0) await elimBatch.commit();
+      }
 
       // ── 4. 終了判定 ──
       const finished = today >= game.endDate;
@@ -172,7 +223,7 @@ export async function GET(req: NextRequest) {
         ...(finished ? { status: "finished", finishedAt: new Date().toISOString(), finalNavs: navs } : {}),
       });
 
-      results.push({ game: game.name, today, filled, rejected, botOrders, navs, finished });
+      results.push({ game: game.name, today, filled, rejected, botOrders, eliminated: (game as unknown as { mode?: string }).mode === "battle100" ? eliminated : undefined, players: game.roster.length, finished });
     }
 
     return NextResponse.json({ ok: true, today, games: results.length, results });

@@ -78,6 +78,8 @@ export interface ArenaGame {
   players: Record<string, PlayerState>;
   createdAt: string;
   finishedAt?: string;
+  /** 百人組手モード (100体サバイバル: NAVが元手の70%を割ったボットは退場) */
+  mode?: "battle100";
   /** サイコロくんの再現性のための乱数種 */
   seed: number;
   tickCount: number;       // 処理済みの営業日数
@@ -194,6 +196,9 @@ export interface BotContext {
   midPicks: { ticker: string; name: string; reasons: string[] }[];
   kiyoharaPicks: { ticker: string; name: string; reasons: string[] }[];
   liquidUniverse: { ticker: string; name: string }[]; // サイコロくん用
+  /** 百人組手の追加コンテキスト */
+  worstToday: { ticker: string; name: string; dayChangePct: number }[];  // 当日下落率上位 (逆張り流用)
+  regimeLow60: number | null;                                            // 洗い流し% (潮読み流用)
 }
 
 /** 意思(weight指定)を株数注文に変換 */

@@ -119,14 +119,25 @@ export async function POST(req: NextRequest) {
     const months = Math.max(1, Math.min(Number(body.months ?? 3), 12));
     const end = new Date(new Date(start + "T00:00:00Z").getTime() + months * 30.5 * 86400000).toISOString().slice(0, 10);
 
+    // 🏟 百人組手モード: 流派×パラメータで100体を生成し、あなたとCavkaも見届け役として参加
+    const battle = body.mode === "battle100";
+    const roster = battle
+      ? [
+          DEFAULT_ROSTER.find((p) => p.id === "you")!,
+          ...(await import("@/lib/arena-battle100")).generateBattleRoster(),
+          DEFAULT_ROSTER.find((p) => p.id === "cavka")!,
+        ]
+      : DEFAULT_ROSTER;
+
     const players: Record<string, PlayerState> = {};
-    for (const p of DEFAULT_ROSTER) players[p.id] = { cash: capital, positions: {}, memo: {} };
+    for (const p of roster) players[p.id] = { cash: capital, positions: {}, memo: {} };
 
     const game: ArenaGame = {
-      name: String(body.name ?? `ラウンド ${start}`).slice(0, 40),
+      name: String(body.name ?? (battle ? `🏟 百人組手 ${start}` : `ラウンド ${start}`)).slice(0, 40),
       startDate: start, endDate: end, capital,
       status: "active", ownerUid: uid,
-      roster: DEFAULT_ROSTER, players,
+      ...(battle ? { mode: "battle100" as const } : {}),
+      roster, players,
       createdAt: new Date().toISOString(),
       seed: Math.floor(Math.random() * 2 ** 31),
       tickCount: 0,

@@ -8,6 +8,7 @@ import type { FundamentalData } from "@/app/api/stocks/fundamentals/route";
 import MomentumScreenerPanel from "./MomentumScreenerPanel";
 import TerrainBadge from "@/components/TerrainBadge";
 import { useTerrainLatest } from "@/lib/use-terrain-latest";
+import { ensureStockNames, nameOf, onNamesUpdated } from "@/lib/stock-names";
 
 type ScreenerMode = "fundamental" | "momentum";
 const SS_MODE = "cavka_screener_mode";
@@ -181,6 +182,19 @@ export default function ScreenerPage() {
   const terrain = useTerrainLatest();
   const abortRef = useRef(false);
   const [cacheInfo, setCacheInfo] = useState<{ updatedAt: string | null; source: "session" | "firestore" | "fresh" } | null>(null);
+
+  // 銘柄名の補修: キャッシュ済みの結果は名前欠落のまま化石化していることがある
+  // (2026-09-09 報告: 検索結果が全行「社名未取得」)。全銘柄マスタを重ねて表示時に解決する
+  const [, bumpNames] = useState(0);
+  useEffect(() => {
+    void ensureStockNames();
+    return onNamesUpdated(() => bumpNames((n) => n + 1));
+  }, []);
+  const displayName = useCallback((d: FundamentalData): string => {
+    if (d.name && d.name !== d.ticker) return d.name;
+    const n = nameOf(d.ticker, new Map(NIKKEI225.map((s) => [s.ticker, s.name])));
+    return n !== d.ticker ? n : "";
+  }, []);
 
   // Restore: 優先順位 [sessionStorage → Firestore キャッシュ → 空]
   useEffect(() => {
@@ -632,8 +646,8 @@ export default function ScreenerPage() {
                         <div className="flex items-center gap-2">
                           <span className="text-[9px] px-1 py-0.5" style={{ background: d.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: d.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)" }}>{d.market}</span>
                           <div className="min-w-0">
-                            <div className="text-sm text-[var(--color-text)] font-medium leading-tight max-w-[200px] truncate flex items-center gap-1.5" title={d.name}>
-                              <span className="truncate">{d.name && d.name !== d.ticker ? d.name : "（社名未取得）"}</span>
+                            <div className="text-sm text-[var(--color-text)] font-medium leading-tight max-w-[200px] truncate flex items-center gap-1.5" title={displayName(d) || d.ticker}>
+                              <span className="truncate">{displayName(d) || "（社名未取得）"}</span>
                               <TerrainBadge score={terrain.scoreOf(d.ticker)} size="xs" />
                             </div>
                             <div className="text-[10px] text-[var(--color-accent)] tracking-wide">{d.ticker}</div>

@@ -16,7 +16,7 @@ import {
   getCashSyncStartAt, setCashSyncStartAt,
 } from "./firestore";
 import { pairFillsIntoTrades, computeMailHoldings, type MailHolding } from "./trade-pairing";
-import type { RakutenFill } from "./rakuten-mail";
+import { accountKind, type RakutenFill } from "./rakuten-mail";
 
 export interface RakutenSyncResult {
   ok: boolean;
@@ -79,36 +79,43 @@ export async function syncRakutenMail(user: User, sinceDays = 120): Promise<Raku
   // ── 2. ポートフォリオ (正味保有) ──
   const mailHoldings = computeMailHoldings(fills);
   const existingH = await getHoldings(user.uid);
-  const mailTickers = new Set(mailHoldings.map((h) => h.ticker));
+  // 保有の同一性は 銘柄 × 口座区分 (2026-09-11)。旧データ (account 未設定) は
+  // specific と見なして突合し、更新時に区分を書き込んで移行する。
+  const acctOf = (a: string | undefined) => (a && a !== "unknown" ? a : "specific");
+  const keyOf = (t: string, a: string | undefined) => `${t}|${acctOf(a)}`;
+  const mailKeys = new Set(mailHoldings.map((h) => keyOf(h.ticker, h.account)));
   let holdingsUpserted = 0;
   let holdingsRemoved = 0;
 
   for (const mh of mailHoldings) {
-    const ex = existingH.find((h) => h.ticker === mh.ticker);
+    const ex = existingH.find((h) => keyOf(h.ticker, h.account) === keyOf(mh.ticker, mh.account));
     if (ex) {
       const changed =
         ex.shares !== mh.shares ||
         Math.abs((ex.avgCost ?? 0) - mh.avgCost) > 0.05 ||
-        ex.source !== "mail";
+        ex.source !== "mail" ||
+        ex.account !== mh.account;
       if (changed) {
         await updateHolding(user.uid, ex.id!, {
           shares: mh.shares, avgCost: mh.avgCost, source: "mail",
           sourceKeys: mh.sourceKeys, name: ex.name || mh.name, market: ex.market || "JP",
+          account: mh.account,
         });
         holdingsUpserted++;
       }
     } else {
       await addHolding(user.uid, {
         ticker: mh.ticker, name: mh.name, shares: mh.shares, avgCost: mh.avgCost,
-        market: "JP", memo: "楽天約定メールより自動反映", purchaseDate: mh.lastDate,
-        source: "mail", sourceKeys: mh.sourceKeys,
+        market: "JP", memo: mh.account === "nisa" ? "楽天約定メールより自動反映 (NISA)" : "楽天約定メールより自動反映",
+        purchaseDate: mh.lastDate,
+        source: "mail", sourceKeys: mh.sourceKeys, account: mh.account,
       });
       holdingsUpserted++;
     }
   }
   // メール由来で売り切った保有を削除 (手動保有は触らない)
   for (const ex of existingH) {
-    if (ex.source === "mail" && !mailTickers.has(ex.ticker)) {
+    if (ex.source === "mail" && !mailKeys.has(keyOf(ex.ticker, ex.account))) {
       await deleteHolding(user.uid, ex.id!);
       holdingsRemoved++;
     }
@@ -144,8 +151,9 @@ export async function syncRakutenMail(user: User, sinceDays = 120): Promise<Raku
           shares: f.qty, price: f.price,
           amount, commission: 0, currency: "JPY",
           date: f.executedAt.slice(0, 10),
-          memo: "楽天約定メールより自動記録",
+          memo: accountKind(f.account) === "nisa" ? "楽天約定メールより自動記録 (NISA)" : "楽天約定メールより自動記録",
           sourceKey: key,
+          account: accountKind(f.account),
         });
         delta += f.side === "buy" ? -amount : amount;
         cashTxCreated++;

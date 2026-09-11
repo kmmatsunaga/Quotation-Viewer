@@ -25,6 +25,13 @@ function userCol(uid: string, name: string) {
 // ============================================================
 // Holdings（保有銘柄）
 // ============================================================
+/**
+ * 口座区分 (2026-09-11: NISA で買った銘柄を区別できるようにした)。
+ * 楽天約定メールの「口座区分」から判定。NISA は損益通算できないため、
+ * 同じ銘柄でも NISA と特定は【別の保有】として扱う。
+ */
+export type AccountKind = "nisa" | "specific" | "general" | "unknown";
+
 export interface Holding {
   id?: string;
   ticker: string;
@@ -36,6 +43,7 @@ export interface Holding {
   purchaseDate?: string; // YYYY-MM-DD
   source?: "manual" | "mail";  // mail = 楽天約定メールより自動反映
   sourceKeys?: string[];        // 反映済み fill キー (参照用)
+  account?: AccountKind;        // 口座区分 (未設定の旧データは specific 扱い)
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -285,6 +293,7 @@ export interface Transaction {
   date: string;              // YYYY-MM-DD
   /** 自動取込の重複排除キー (楽天約定メールなら fillKey)。手動入力では undefined */
   sourceKey?: string;
+  account?: AccountKind;     // 口座区分 (NISA / 特定 / 一般)
   createdAt?: Timestamp;
 }
 
@@ -705,6 +714,7 @@ export interface Trade {
   memo: string;
   source: "manual" | "csv" | "mail" | "tachibana";
   sourceKeys?: string[];       // 重複排除キー (Gmail msgId / CSV行ハッシュ等)
+  account?: AccountKind;       // 口座区分。NISA の建玉は特定の売りで決済しない
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

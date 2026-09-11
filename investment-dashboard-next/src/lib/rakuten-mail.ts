@@ -11,6 +11,21 @@
  *   口座区分：特定 / 注文番号：0871
  */
 
+import type { AccountKind } from "./firestore";
+
+/**
+ * 「口座区分」の文言 → 区分。楽天の表記は「特定」「一般」「NISA成長投資枠」等
+ * (文言は口座種別で揺れるため、NISA を含むかで判定する)。
+ */
+export function accountKind(account: string | undefined | null): AccountKind {
+  const a = (account ?? "").toUpperCase();
+  if (!a) return "unknown";
+  if (a.includes("NISA") || a.includes("ＮＩＳＡ")) return "nisa";
+  if (a.includes("特定")) return "specific";
+  if (a.includes("一般")) return "general";
+  return "unknown";
+}
+
 export interface RakutenFill {
   ticker: string;          // 4桁 (末尾英字含む場合あり)
   name: string;

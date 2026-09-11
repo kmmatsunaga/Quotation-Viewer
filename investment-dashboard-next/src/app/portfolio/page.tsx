@@ -81,6 +81,23 @@ interface TickerGroup {
 
 type TabId = "holdings" | "account" | "history" | "others";
 
+/** NISA バッジ: グループ内のロットに NISA 口座のものがあれば表示 (2026-09-11) */
+function nisaBadge(lots: { account?: string; shares: number }[]) {
+  const nisa = lots.filter((l) => l.account === "nisa");
+  if (nisa.length === 0) return null;
+  const all = nisa.length === lots.length;
+  const nisaShares = nisa.reduce((s, l) => s + l.shares, 0);
+  return (
+    <span
+      title={all ? "NISA口座で保有 (非課税・損益通算なし)" : `一部NISA (${nisaShares.toLocaleString()}株)`}
+      className="text-[8px] px-1 py-0.5 ml-1 font-bold align-middle"
+      style={{ background: "rgba(74,222,128,0.18)", color: "#4ade80", border: "1px solid rgba(74,222,128,0.4)", borderRadius: 2, fontFamily: "'JetBrains Mono', monospace" }}
+    >
+      🌱{all ? "NISA" : "一部NISA"}
+    </span>
+  );
+}
+
 export default function PortfolioPage() {
   const { user } = useAuth();
   const router = useRouter();
@@ -1373,7 +1390,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm font-medium mt-0.5">{g.name}</div>
+                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>
@@ -1441,7 +1458,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm mt-0.5">{g.name}</div>
+                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>

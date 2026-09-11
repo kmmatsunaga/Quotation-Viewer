@@ -8,8 +8,8 @@
  * Firestore 書き込みは呼び出し側 (client SDK) が行う。
  */
 
-import type { RakutenFill } from "./rakuten-mail";
-import type { Trade } from "./firestore";
+import { accountKind, type RakutenFill } from "./rakuten-mail";
+import type { Trade, AccountKind } from "./firestore";
 
 export type NewTrade = Omit<Trade, "id" | "createdAt" | "updatedAt">;
 
@@ -38,6 +38,7 @@ export interface PairingResult {
 interface Leg {
   ticker: string;
   name: string;
+  account: AccountKind;
   side: "buy" | "sell";
   price: number;
   qty: number;
@@ -50,6 +51,7 @@ interface Pos {
   id?: string;              // 既存 Trade の id (無ければ今回新規)
   ticker: string;
   name: string;
+  account?: AccountKind;    // 旧データは undefined (= どの口座の売りでも決済対象)
   qty: number;
   entryPrice: number;
   entryAt: string;
@@ -68,7 +70,7 @@ interface Pos {
 function aggregateFills(fills: RakutenFill[]): Leg[] {
   const byOrder = new Map<string, RakutenFill[]>();
   for (const f of fills) {
-    const key = `${f.orderNo}|${f.side}|${f.ticker}`;
+    const key = `${f.orderNo}|${f.side}|${f.ticker}|${accountKind(f.account)}`;
     (byOrder.get(key) ?? byOrder.set(key, []).get(key)!).push(f);
   }
   const legs: Leg[] = [];
@@ -81,6 +83,7 @@ function aggregateFills(fills: RakutenFill[]): Leg[] {
     legs.push({
       ticker: group[0].ticker,
       name: group[0].name,
+      account: accountKind(group[0].account),
       side: group[0].side,
       price: Math.round(avgPrice * 10) / 10,
       qty: totalQty,
@@ -95,6 +98,7 @@ function aggregateFills(fills: RakutenFill[]): Leg[] {
 export interface MailHolding {
   ticker: string;
   name: string;
+  account: AccountKind;  // NISA と特定は別の保有 (損益通算できないため)
   shares: number;      // 正味保有株数 (買い - 売り)
   avgCost: number;     // 残ロットの加重平均取得単価
   lastDate: string;    // 最新約定日 YYYY-MM-DD
@@ -107,12 +111,16 @@ export interface MailHolding {
  * 当日往復 (日計り) は正味ゼロになり保有に出ない。持ち越しだけが残る。
  */
 export function computeMailHoldings(fills: RakutenFill[]): MailHolding[] {
-  const byTicker = new Map<string, RakutenFill[]>();
+  // 銘柄 × 口座区分 でロットを分ける (NISA の株を特定の売りで消さない)
+  const byKey = new Map<string, RakutenFill[]>();
   for (const f of fills) {
-    (byTicker.get(f.ticker) ?? byTicker.set(f.ticker, []).get(f.ticker)!).push(f);
+    const key = `${f.ticker}|${accountKind(f.account)}`;
+    (byKey.get(key) ?? byKey.set(key, []).get(key)!).push(f);
   }
   const result: MailHolding[] = [];
-  for (const [ticker, fs] of byTicker) {
+  for (const [key, fs] of byKey) {
+    const ticker = key.split("|")[0];
+    const account = key.split("|")[1] as AccountKind;
     fs.sort((a, b) => a.executedAt.localeCompare(b.executedAt));
     const lots: { qty: number; price: number }[] = [];
     let name = fs[0].name;
@@ -141,6 +149,7 @@ export function computeMailHoldings(fills: RakutenFill[]): MailHolding[] {
       result.push({
         ticker,
         name,
+        account,
         shares,
         avgCost: Math.round((cost / shares) * 10) / 10,
         lastDate: fs[fs.length - 1].executedAt.slice(0, 10),
@@ -167,6 +176,7 @@ export function pairFillsIntoTrades(existing: Trade[], fills: RakutenFill[]): Pa
       id: t.id,
       ticker: t.ticker,
       name: t.name,
+      account: t.account,
       qty: t.qty,
       entryPrice: t.entryPrice,
       entryAt: t.entryAt,
@@ -186,6 +196,7 @@ export function pairFillsIntoTrades(existing: Trade[], fills: RakutenFill[]): Pa
       positions.push({
         ticker: leg.ticker,
         name: leg.name,
+        account: leg.account,
         qty: leg.qty,
         entryPrice: leg.price,
         entryAt: leg.executedAt,
@@ -202,7 +213,10 @@ export function pairFillsIntoTrades(existing: Trade[], fills: RakutenFill[]): Pa
     // sell: FIFO で同一 ticker のオープン建玉を決済
     let remaining = leg.qty;
     while (remaining > 0) {
-      const idx = positions.findIndex((p) => p.ticker === leg.ticker && p.exitPrice === undefined);
+      // 同じ口座区分の建玉だけを決済する (旧データで区分不明の建玉はどの売りでも対象)
+      const idx = positions.findIndex((p) =>
+        p.ticker === leg.ticker && p.exitPrice === undefined &&
+        (p.account == null || p.account === "unknown" || leg.account === "unknown" || p.account === leg.account));
       if (idx === -1) break; // 対応する建玉が無い (取込前の買い等) → 諦める
       const pos = positions[idx];
 
@@ -264,6 +278,7 @@ export function pairFillsIntoTrades(existing: Trade[], fills: RakutenFill[]): Pa
       memo: p.memo,
       source: "mail",
       sourceKeys: [...p.sourceKeys, ...p.closedKeys],
+      ...(p.account ? { account: p.account } : {}),
     };
   };
 

@@ -63,8 +63,8 @@ export default function RiskFlagBadges({ f, size = "sm" }: { f: RiskFlags | unde
   if (f.crowded) {
     badges.push({
       icon: "🗼",
-      label: f.ratio != null && f.ratio >= 15 ? `貸借${f.ratio}倍` : `回転${f.loanDaysToCover}日`,
-      title: `信用買いが偏っている (貸借倍率${f.ratio ?? "—"}倍 / 回転限界${f.loanDaysToCover ?? "—"}日) — 上値は将来の売り圧力`,
+      label: `回転${f.loanDaysToCover}日`,
+      title: `信用の買い建てが平均売買代金の${f.loanDaysToCover}日分積み上がっている — 上値は将来の売り圧力 (貸借倍率は大型株で発散するため判定に使わない)`,
       color: "#ff3b6b",
     });
   } else if (f.noSupplyData && !f.young) {

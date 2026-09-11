@@ -98,7 +98,11 @@ export async function GET(req: NextRequest) {
         young: firstSeen == null || (bornInData && daysListed != null && daysListed <= 365),
         ratio,
         loanDaysToCover: dtc,
-        crowded: (ratio != null && ratio >= 15) || (dtc != null && dtc >= 8),
+        // ⚠ ratio (貸借倍率) は判定に使わない: 貸株残ほぼゼロの健全な大型株で
+        //   発散する (トヨタ147倍・キオクシア10,921倍を実測 2026-09-11)。
+        //   過熱の物差しは loanDaysToCover のみ。閾値3は実測分布で較正
+        //   (最新日1,554銘柄中9銘柄=0.6%。p90=0.4日、p99=2.3日)。
+        crowded: dtc != null && dtc >= 3,
         noSupplyData: r.ratio == null,
       };
     });

@@ -44,6 +44,7 @@ const navItems = [
   { href: "/backtest", label: "検証", shortLabel: "🔬", icon: "chart", group: "🔬研究所" },
   { href: "/intraday-laws", label: "場中の法則 (板圧・成行)", shortLabel: "🔬場中", icon: "chart", group: "🔬研究所" },
   // 📊 資産と記録 — 自分のもの
+  { href: "/playbook", label: "🧭 中期プレイブック (7ステップ)", shortLabel: "🧭流れ", icon: "clipboard", group: "📊資産" },
   { href: "/portfolio", label: "ポートフォリオ", shortLabel: "資産", icon: "wallet", group: "📊資産" },
   { href: "/profile", label: "🩺 投資家問診票 (自分を知る)", shortLabel: "🩺問診", icon: "clipboard", group: "📊資産" },
   { href: "/if-then", label: "🎯 if-then ルール (自分との約束)", shortLabel: "🎯if", icon: "bell", group: "📊資産" },

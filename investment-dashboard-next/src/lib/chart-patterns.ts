@@ -665,9 +665,10 @@ function scorePattern(f: PatternFeatures, p: PatternInfo): number {
 export function detectPattern(
   candles: Candle[],
   timeframe: string = "daily",
-  topN: number = 3
+  topN: number = 3,
+  idx?: number   // 過去日の判定用 (答え合わせバッチが使う)。省略時は最新足
 ): DetectedPattern[] {
-  const features = extractFeatures(candles);
+  const features = extractFeatures(candles, idx);
   if (!features) return [];
 
   const scored: PatternScore[] = PATTERNS.map((p) => ({

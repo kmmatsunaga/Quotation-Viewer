@@ -107,6 +107,11 @@ export const OPS_CHECKS: OpsCheck[] = [
     impact: "ウォークフォワード判定の土台。古いと12月の答え合わせが永久に始まらない",
   },
   {
+    key: "pattern_daily", label: "パターン答え合わせ", producer: "cron/pattern-outcomes (JST20:45)",
+    kind: "bq", ref: "pattern_daily", dateCol: "date", cadence: "weekday", maxLagDays: 3,
+    impact: "パターンメニューの実測成績。止まると「意見」だけの図鑑に戻る",
+  },
+  {
     key: "range_loops", label: "箱往復スクリーナー", producer: "scripts/mine-range-loops.mts (手動)",
     kind: "bq", ref: "range_loops", dateCol: "asOf", cadence: "manual", maxLagDays: 30,
     impact: "値動きの地図 (売買シグナルではない)",

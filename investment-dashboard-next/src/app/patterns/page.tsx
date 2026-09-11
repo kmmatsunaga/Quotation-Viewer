@@ -81,10 +81,36 @@ function saveScanCache(results: TickerPattern[], source: ScanSource, scannedAll:
   } catch {}
 }
 
+/** 📏 実測成績 (pattern_outcomes) — 「意見」の隣に「測定値」を置くための型 */
+interface Outcome {
+  patternId: string; horizon: number; n: number;
+  winPct: number | null; avgRet: number | null; medRet: number | null;
+  h1Avg: number | null; h2Avg: number | null; h1Win: number | null; h2Win: number | null;
+  stable: boolean;
+}
+
 export default function PatternsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const [selectedPattern, setSelectedPattern] = useState<PatternInfo | null>(null);
+  // 実測成績: patternId → horizon → Outcome ('__baseline__' は全銘柄・全日の物差し)
+  const [outcomes, setOutcomes] = useState<Map<string, Map<number, Outcome>>>(new Map());
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/patterns/outcomes");
+        if (!res.ok) return;
+        const j = await res.json();
+        if (!j.ok) return;
+        const m = new Map<string, Map<number, Outcome>>();
+        for (const o of j.outcomes as Outcome[]) {
+          if (!m.has(o.patternId)) m.set(o.patternId, new Map());
+          m.get(o.patternId)!.set(o.horizon, o);
+        }
+        setOutcomes(m);
+      } catch { /* 実測が取れなくても図鑑としては動く */ }
+    })();
+  }, []);
   const [timeframe, setTimeframe] = useState<"daily" | "weekly">("daily");
   const [scanning, setScanning] = useState(false);
   const [scanResults, setScanResults] = useState<TickerPattern[]>([]);
@@ -587,6 +613,20 @@ export default function PatternsPage() {
                       ))}
                     </span>
                   </div>
+                  {/* 📏 実測成績 (出現後20日) — 意見の下に測定値 */}
+                  {(() => {
+                    const oc = outcomes.get(pattern.id)?.get(20);
+                    if (!oc || oc.avgRet == null) return null;
+                    return (
+                      <div className="mt-0.5 text-[8px] leading-tight" style={MONO}>
+                        <span style={{ color: oc.avgRet >= 0 ? "#4ade80" : "#f87171" }}>
+                          実測20日 {oc.avgRet >= 0 ? "+" : ""}{oc.avgRet}%
+                        </span>
+                        <span className="text-[var(--color-text-secondary)]"> 勝{oc.winPct}%</span>
+                        {!oc.stable && <span title="前半と後半で符号不一致 — 時代の産物かも"> ⚠</span>}
+                      </div>
+                    );
+                  })()}
                   {/* マッチ数バッジ */}
                   {matchCount !== null && matchCount > 0 && (
                     <div className="absolute bottom-1 right-1 text-[8px] px-1 py-0.5 rounded-sm font-bold" style={{ background: "rgba(0,240,255,0.15)", color: "var(--color-accent)", ...MONO }}>
@@ -645,6 +685,71 @@ export default function PatternsPage() {
               size="md"
             />
           </div>
+
+          {/* 📏 実測の答え合わせ: このパターンが出た後、実際どうだったか */}
+          {(() => {
+            const mine = outcomes.get(selectedPattern.id);
+            const base = outcomes.get("__baseline__");
+            if (!mine) return null;
+            const horizons = [5, 20, 60];
+            return (
+              <div className="p-3 rounded" style={{ background: "rgba(0,240,255,0.03)", border: "1px solid rgba(0,240,255,0.15)" }}>
+                <div className="text-[10px] uppercase tracking-[0.1em] text-[var(--color-accent)] mb-2" style={MONO}>
+                  📏 実測の答え合わせ (日足・2021-11以降の全出現、売買代金1億以上)
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="text-[11px] w-full" style={MONO}>
+                    <thead>
+                      <tr className="text-[var(--color-text-secondary)] text-[9px]">
+                        <th className="text-left pr-3 pb-1">出現後</th>
+                        <th className="text-right pr-3 pb-1">n</th>
+                        <th className="text-right pr-3 pb-1">勝率</th>
+                        <th className="text-right pr-3 pb-1">平均</th>
+                        <th className="text-right pr-3 pb-1">中央値</th>
+                        <th className="text-right pr-3 pb-1">前半/後半</th>
+                        <th className="text-right pb-1">全銘柄平均(物差し)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {horizons.map((h) => {
+                        const o = mine.get(h);
+                        const b = base?.get(h);
+                        if (!o) return null;
+                        const edge = o.avgRet != null && b?.avgRet != null ? o.avgRet - b.avgRet : null;
+                        return (
+                          <tr key={h} className="border-t border-white/5">
+                            <td className="pr-3 py-1">{h}日</td>
+                            <td className="text-right pr-3">{o.n.toLocaleString()}</td>
+                            <td className="text-right pr-3">{o.winPct}%</td>
+                            <td className="text-right pr-3 font-bold" style={{ color: (o.avgRet ?? 0) >= 0 ? "#4ade80" : "#f87171" }}>
+                              {(o.avgRet ?? 0) >= 0 ? "+" : ""}{o.avgRet}%
+                            </td>
+                            <td className="text-right pr-3">{(o.medRet ?? 0) >= 0 ? "+" : ""}{o.medRet}%</td>
+                            <td className="text-right pr-3 text-[10px]">
+                              {o.h1Avg}% / {o.h2Avg}%{!o.stable && " ⚠"}
+                            </td>
+                            <td className="text-right text-[var(--color-text-secondary)]">
+                              {b?.avgRet != null ? `${b.avgRet >= 0 ? "+" : ""}${b.avgRet}%` : "—"}
+                              {edge != null && (
+                                <span className="ml-1" style={{ color: edge >= 0 ? "#4ade80" : "#f87171" }}>
+                                  ({edge >= 0 ? "+" : ""}{edge.toFixed(2)})
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="text-[9px] text-[var(--color-text-secondary)] mt-1.5 leading-relaxed">
+                  読み方: パターンの成績は必ず右端の「全銘柄平均」と比べる (括弧内がその差)。
+                  「前半/後半」で符号が揃わない成績 (⚠) は期間の産物の可能性が高い。
+                  これは<b>過去の分布の記述</b>であり、将来の保証ではありません。
+                </div>
+              </div>
+            );
+          })()}
 
           {/* マッチした銘柄リスト */}
           {scannedAll ? (

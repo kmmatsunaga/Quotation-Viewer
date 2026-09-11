@@ -9,6 +9,7 @@ import MomentumScreenerPanel from "./MomentumScreenerPanel";
 import TerrainBadge from "@/components/TerrainBadge";
 import { useTerrainLatest } from "@/lib/use-terrain-latest";
 import { ensureStockNames, nameOf, onNamesUpdated } from "@/lib/stock-names";
+import RiskFlagBadges, { useRiskFlags } from "@/components/RiskFlagBadges";
 
 type ScreenerMode = "fundamental" | "momentum";
 const SS_MODE = "cavka_screener_mode";
@@ -195,6 +196,9 @@ export default function ScreenerPage() {
     const n = nameOf(d.ticker, new Map(NIKKEI225.map((s) => [s.ticker, s.name])));
     return n !== d.ticker ? n : "";
   }, []);
+
+  // 🔰🗼 入口検問 (ティアフォー教訓): 信用偏重・上場日数のバッジ
+  const riskFlags = useRiskFlags(allResults.filter((d) => d.market === "JP").map((d) => d.ticker));
 
   // Restore: 優先順位 [sessionStorage → Firestore キャッシュ → 空]
   useEffect(() => {
@@ -649,6 +653,7 @@ export default function ScreenerPage() {
                             <div className="text-sm text-[var(--color-text)] font-medium leading-tight max-w-[200px] truncate flex items-center gap-1.5" title={displayName(d) || d.ticker}>
                               <span className="truncate">{displayName(d) || "（社名未取得）"}</span>
                               <TerrainBadge score={terrain.scoreOf(d.ticker)} size="xs" />
+                              <RiskFlagBadges f={riskFlags.get(d.ticker)} />
                             </div>
                             <div className="text-[10px] text-[var(--color-accent)] tracking-wide">{d.ticker}</div>
                           </div>

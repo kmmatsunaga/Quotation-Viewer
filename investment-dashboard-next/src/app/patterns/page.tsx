@@ -26,6 +26,7 @@ import {
   type WatchlistItem,
   type WatchlistGroup,
 } from "@/lib/firestore";
+import RiskFlagBadges, { useRiskFlags } from "@/components/RiskFlagBadges";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 const clip = (px = 6) =>
@@ -117,6 +118,8 @@ export default function PatternsPage() {
   const [scannedAll, setScannedAll] = useState(false);
   const [scanSource, setScanSource] = useState<ScanSource>("nikkei225");
   const [scanProgress, setScanProgress] = useState({ done: 0, total: 0 });
+  // 🔰🗼 入口検問 (ティアフォー教訓): スキャン済み銘柄の信用偏重・上場日数
+  const riskFlags = useRiskFlags(scanResults.map((r) => r.ticker));
 
   // Restore scan cache on mount
   useEffect(() => {
@@ -831,6 +834,7 @@ export default function PatternsPage() {
                             <span className="text-xs text-[var(--color-accent)] font-bold" style={MONO}>{s.ticker}</span>
                           </div>
                           <div className="text-xs text-[var(--color-text)] mt-1 truncate pr-7">{s.name}</div>
+                          <RiskFlagBadges f={riskFlags.get(s.ticker)} />
                           {topPattern && (
                             <div className="mt-1.5 flex items-center gap-2 text-[9px] text-[var(--color-text-secondary)]" style={MONO}>
                               <span>conf: {topPattern.confidence}</span>

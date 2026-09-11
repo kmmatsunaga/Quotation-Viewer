@@ -49,6 +49,15 @@ const DIRECTION_COLORS: Record<PatternDirection, string> = {
 
 type ScanSource = "stock_list" | "nikkei225";
 
+/** 時間軸4分割 (2026-09-11)。キーはスキャンAPIの patterns のキーと一致 */
+type Axis = "short" | "daily" | "weekly" | "monthly";
+const AXES: { key: Axis; label: string; sub: string }[] = [
+  { key: "short",   label: "⚡短期",   sub: "日足 5/10/20" },
+  { key: "daily",   label: "🌱中期",   sub: "日足 5/25/75" },
+  { key: "weekly",  label: "🏔長期",   sub: "週足 13/26/52" },
+  { key: "monthly", label: "🗻超長期", sub: "月足 12/36/60" },
+];
+
 interface TickerPattern {
   ticker: string;
   name: string;
@@ -56,19 +65,19 @@ interface TickerPattern {
 }
 
 // sessionStorage keys
-const SS_SCAN_RESULTS = "cavka_pattern_scanResults";
+const SS_SCAN_RESULTS = "cavka_pattern_scanResults_v2";
 const SS_SCAN_SOURCE = "cavka_pattern_scanSource";
 const SS_SCANNED_ALL = "cavka_pattern_scannedAll";
-const SS_TIMEFRAME = "cavka_pattern_timeframe";
+const SS_TIMEFRAME = "cavka_pattern_timeframe_v2";
 
-function loadScanCache(): { results: TickerPattern[]; source: ScanSource; scannedAll: boolean; timeframe: "daily" | "weekly" } | null {
+function loadScanCache(): { results: TickerPattern[]; source: ScanSource; scannedAll: boolean; timeframe: Axis } | null {
   try {
     const raw = sessionStorage.getItem(SS_SCAN_RESULTS);
     if (!raw) return null;
     const results = JSON.parse(raw) as TickerPattern[];
     const source = (sessionStorage.getItem(SS_SCAN_SOURCE) ?? "nikkei225") as ScanSource;
     const scannedAll = sessionStorage.getItem(SS_SCANNED_ALL) === "true";
-    const timeframe = (sessionStorage.getItem(SS_TIMEFRAME) ?? "daily") as "daily" | "weekly";
+    const timeframe = (sessionStorage.getItem(SS_TIMEFRAME) ?? "daily") as Axis;
     return { results, source, scannedAll, timeframe };
   } catch { return null; }
 }
@@ -112,7 +121,7 @@ export default function PatternsPage() {
       } catch { /* 実測が取れなくても図鑑としては動く */ }
     })();
   }, []);
-  const [timeframe, setTimeframe] = useState<"daily" | "weekly">("daily");
+  const [timeframe, setTimeframe] = useState<Axis>("daily");
   const [scanning, setScanning] = useState(false);
   const [scanResults, setScanResults] = useState<TickerPattern[]>([]);
   const [scannedAll, setScannedAll] = useState(false);
@@ -387,21 +396,23 @@ export default function PatternsPage() {
           🕯 パターン <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// PATTERN SCREENER</span>
         </h1>
         <div className="flex items-center gap-2 flex-wrap">
-          {/* タイムフレーム */}
+          {/* 時間軸 (4分割) */}
           <div className="flex gap-1">
-            {(["daily", "weekly"] as const).map((tf) => (
+            {AXES.map((ax) => (
               <button
-                key={tf}
-                onClick={() => setTimeframe(tf)}
-                className="px-2.5 py-1 text-xs transition-all"
+                key={ax.key}
+                onClick={() => setTimeframe(ax.key)}
+                className="px-2 py-1 text-xs transition-all text-left"
+                title={ax.sub}
                 style={{
                   ...MONO,
-                  color: timeframe === tf ? "var(--color-accent)" : "var(--color-text-secondary)",
-                  background: timeframe === tf ? "rgba(0,240,255,0.1)" : "transparent",
-                  border: timeframe === tf ? "1px solid rgba(0,240,255,0.3)" : "1px solid transparent",
+                  color: timeframe === ax.key ? "var(--color-accent)" : "var(--color-text-secondary)",
+                  background: timeframe === ax.key ? "rgba(0,240,255,0.1)" : "transparent",
+                  border: timeframe === ax.key ? "1px solid rgba(0,240,255,0.3)" : "1px solid transparent",
                 }}
               >
-                {tf === "daily" ? "日足" : "週足"}
+                <div>{ax.label}</div>
+                <div className="text-[8px] opacity-60 leading-none">{ax.sub}</div>
               </button>
             ))}
           </div>
@@ -616,8 +627,8 @@ export default function PatternsPage() {
                       ))}
                     </span>
                   </div>
-                  {/* 📏 実測成績 (出現後20日) — 意見の下に測定値 */}
-                  {(() => {
+                  {/* 📏 実測成績 (出現後20日) — 意見の下に測定値。中期軸のみ実測済み */}
+                  {timeframe === "daily" && (() => {
                     const oc = outcomes.get(pattern.id)?.get(20);
                     if (!oc || oc.avgRet == null) return null;
                     return (
@@ -689,8 +700,13 @@ export default function PatternsPage() {
             />
           </div>
 
-          {/* 📏 実測の答え合わせ: このパターンが出た後、実際どうだったか */}
-          {(() => {
+          {/* 📏 実測の答え合わせ: このパターンが出た後、実際どうだったか (中期軸のみ実測済み) */}
+          {timeframe !== "daily" && (
+            <div className="text-[10px] text-[var(--color-text-secondary)] px-3 py-2 rounded" style={{ background: "rgba(255,176,0,0.05)", border: "1px solid rgba(255,176,0,0.2)" }}>
+              📏 実測の答え合わせは現在🌱中期 (日足5/25/75) のみ。この軸の実測はまだ測っていません — 「意見」として読んでください。
+            </div>
+          )}
+          {timeframe === "daily" && (() => {
             const mine = outcomes.get(selectedPattern.id);
             const base = outcomes.get("__baseline__");
             if (!mine) return null;
@@ -868,7 +884,7 @@ export default function PatternsPage() {
       {!selectedPattern && scannedAll && (
         <div className="p-4 rounded space-y-3" style={{ border: "1px solid var(--color-border)", background: "var(--bg-card)" }}>
           <span className="text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-secondary)]" style={MONO}>
-            Scan Results — {timeframe === "daily" ? "日足" : "週足"} ({scanResults.length}銘柄)
+            Scan Results — {AXES.find((a) => a.key === timeframe)?.label} ({scanResults.length}銘柄)
           </span>
           <p className="text-xs text-[var(--color-text)] opacity-70">
             グリッドからパターンを選択するとマッチ銘柄が表示されます。セルの数字がマッチ数です。

@@ -312,20 +312,31 @@ function detectCross(
 
 // ─── Feature Extraction ──────────────────────────────────────────
 
+/**
+ * MA窓の組。時間軸4分割 (2026-09-11) 用:
+ *   短期 {5,10,20} 日足 / 中期 {5,25,75} 日足 (従来) /
+ *   長期 {13,26,52} 週足 / 超長期 {12,36,60} 月足
+ * 判定ロジック (並び・傾き・クロス) は窓に対して不変なので、
+ * 25パターンの意味は全時間軸で同じに保たれる。
+ */
+export interface MAWindows { s: number; m: number; l: number }
+export const DEFAULT_WINDOWS: MAWindows = { s: 5, m: 25, l: 75 };
+
 export function extractFeatures(
   candles: Candle[],
-  idx?: number
+  idx?: number,
+  windows: MAWindows = DEFAULT_WINDOWS
 ): PatternFeatures | null {
-  if (candles.length < 80) return null; // need enough data for MA75+
+  if (candles.length < windows.l + 5) return null; // 最長MA+傾き測定の余白
 
   const closes = candles.map((c) => c.close);
   const highs = candles.map((c) => c.high);
   const lows = candles.map((c) => c.low);
   const i = idx ?? closes.length - 1;
 
-  const ma5Arr = calcSMA(closes, 5);
-  const ma25Arr = calcSMA(closes, 25);
-  const ma75Arr = calcSMA(closes, 75);
+  const ma5Arr = calcSMA(closes, windows.s);
+  const ma25Arr = calcSMA(closes, windows.m);
+  const ma75Arr = calcSMA(closes, windows.l);
 
   const ma5 = ma5Arr[i];
   const ma25 = ma25Arr[i];
@@ -666,9 +677,10 @@ export function detectPattern(
   candles: Candle[],
   timeframe: string = "daily",
   topN: number = 3,
-  idx?: number   // 過去日の判定用 (答え合わせバッチが使う)。省略時は最新足
+  idx?: number,   // 過去日の判定用 (答え合わせバッチが使う)。省略時は最新足
+  windows?: MAWindows
 ): DetectedPattern[] {
-  const features = extractFeatures(candles, idx);
+  const features = extractFeatures(candles, idx, windows);
   if (!features) return [];
 
   const scored: PatternScore[] = PATTERNS.map((p) => ({

@@ -7,7 +7,24 @@ import {
   evaluateTransitionProximity,
   extractFeatures,
   type Candle,
+  type MAWindows,
 } from "@/lib/chart-patterns";
+
+/**
+ * 時間軸4分割 (2026-09-11): 各軸のMA窓。
+ *  short   ⚡短期   日足 MA5/10/20   (1週〜1ヶ月の波)
+ *  daily   🌱中期   日足 MA5/25/75   (従来のグリッド)
+ *  weekly  🏔長期   週足 MA13/26/52  (3ヶ月/半年/1年の波)
+ *  monthly 🗻超長期 月足 MA12/36/60  (1年/3年/5年 — 会社の人生の章)
+ * 旧実装の月足は2年分しか取得せず80本に届かないため【常に空】だった。
+ * 10年分を1回で取得して全軸を賄う。
+ */
+const AXIS_WINDOWS: Record<string, MAWindows> = {
+  short: { s: 5, m: 10, l: 20 },
+  daily: { s: 5, m: 25, l: 75 },
+  weekly: { s: 13, m: 26, l: 52 },
+  monthly: { s: 12, m: 36, l: 60 },
+};
 
 const YF_HEADERS = {
   "User-Agent":
@@ -42,10 +59,10 @@ export async function GET(req: NextRequest) {
         const isJP = /^\d{3,4}[A-Z]?$/.test(ticker);
         const yfTicker = isJP ? `${ticker}.T` : ticker;
 
-        // Fetch 2 years of daily data (enough for monthly MA75)
+        // 10年分の日足を1回で取得 (超長期の月足MA60に5年超が必要)
         const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
           yfTicker
-        )}?range=2y&interval=1d&includePrePost=false`;
+        )}?range=10y&interval=1d&includePrePost=false`;
 
         const res = await fetch(url, {
           headers: YF_HEADERS,
@@ -88,13 +105,14 @@ export async function GET(req: NextRequest) {
         }
         const uniqueDaily = Array.from(seen.values());
 
-        // Detect patterns per timeframe
+        // Detect patterns per timeframe (時間軸4分割)
         const weeklyCandles = toWeeklyCandles(uniqueDaily);
         const monthlyCandles = toMonthlyCandles(uniqueDaily);
 
-        const daily = detectPattern(uniqueDaily, "daily");
-        const weekly = detectPattern(weeklyCandles, "weekly");
-        const monthly = detectPattern(monthlyCandles, "monthly");
+        const short = detectPattern(uniqueDaily, "short", 3, undefined, AXIS_WINDOWS.short);
+        const daily = detectPattern(uniqueDaily, "daily", 3, undefined, AXIS_WINDOWS.daily);
+        const weekly = detectPattern(weeklyCandles, "weekly", 3, undefined, AXIS_WINDOWS.weekly);
+        const monthly = detectPattern(monthlyCandles, "monthly", 3, undefined, AXIS_WINDOWS.monthly);
 
         // Compute transitions for the top daily pattern
         let transitions = null;
@@ -114,6 +132,7 @@ export async function GET(req: NextRequest) {
           ticker,
           name: meta?.shortName ?? meta?.longName ?? ticker,
           patterns: {
+            short: short.map(simplify),
             daily: daily.map(simplify),
             weekly: weekly.map(simplify),
             monthly: monthly.map(simplify),

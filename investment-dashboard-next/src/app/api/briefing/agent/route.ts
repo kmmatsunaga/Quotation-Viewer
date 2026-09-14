@@ -171,8 +171,9 @@ export async function GET(req: NextRequest) {
       Promise.all(holdings.map((h) => yfSnapshot(h.market === "JP" ? `${h.ticker}.T` : h.ticker))),
       getJson(`${origin}/api/market-compass`),
       getJson(`${origin}/api/ops/health`),
-      // 14日先まで: 「今後どんなイベントがあるか」を地図として渡す (macro[].playbook に読み方つき)
-      getJson(`${origin}/api/events/horizon?days=14${tickersParam ? `&tickers=${tickersParam}` : ""}`),
+      // 30日先まで: 「今後どんなイベントがあるか」を地図として渡す (macro[].playbook に読み方つき)。
+      // 14日だと米指標の間隔 (月1回) に届かず空になる日が多い (2026-09-14 実測で0件)
+      getJson(`${origin}/api/events/horizon?days=30${tickersParam ? `&tickers=${tickersParam}` : ""}`),
       tickersParam ? getJson(`${origin}/api/stocks/risk-flags?tickers=${tickersParam}`) : Promise.resolve({ flags: [] }),
       tickersParam ? getJson(`${origin}/api/stocks/patterns?tickers=${tickersParam}`) : Promise.resolve({ patterns: {} }),
       fetchMood(),

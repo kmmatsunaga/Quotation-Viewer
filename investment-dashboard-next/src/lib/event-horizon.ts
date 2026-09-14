@@ -137,6 +137,78 @@ export const PLAYBOOKS: Record<number, EventPlaybook> = {
 };
 
 /**
+ * 🏦 中央銀行の会合日程 (2026年) — 公式ページで検証済みの静的リスト
+ *
+ * FRED には会合日程が無い (FOMC Press Release は日次フィードで使えない)。
+ * 「推測で日付を書かない」原則を守るため、公式ページを直接確認した日程だけを置く。
+ * 年が変わったら同じ手順で更新する (verifiedAt と source を必ず更新)。
+ *
+ * 検証日: 2026-09-14
+ *   日銀: https://www.boj.or.jp/mopo/mpmsche_minu/index.htm
+ *   FOMC: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+ */
+export interface CentralBankMeeting {
+  bank: "BOJ" | "FOMC";
+  name: string;
+  start: string;   // YYYY-MM-DD
+  end: string;     // 結果公表日 (現地)
+}
+
+export const CENTRAL_BANK_MEETINGS_2026: CentralBankMeeting[] = [
+  { bank: "FOMC", name: "FOMC", start: "2026-01-27", end: "2026-01-28" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-01-22", end: "2026-01-23" },
+  { bank: "FOMC", name: "FOMC", start: "2026-03-17", end: "2026-03-18" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-03-18", end: "2026-03-19" },
+  { bank: "FOMC", name: "FOMC", start: "2026-04-28", end: "2026-04-29" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-04-27", end: "2026-04-28" },
+  { bank: "FOMC", name: "FOMC", start: "2026-06-16", end: "2026-06-17" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-06-15", end: "2026-06-16" },
+  { bank: "FOMC", name: "FOMC", start: "2026-07-28", end: "2026-07-29" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-07-30", end: "2026-07-31" },
+  { bank: "FOMC", name: "FOMC", start: "2026-09-15", end: "2026-09-16" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-09-17", end: "2026-09-18" },
+  { bank: "FOMC", name: "FOMC", start: "2026-10-27", end: "2026-10-28" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-10-29", end: "2026-10-30" },
+  { bank: "FOMC", name: "FOMC", start: "2026-12-08", end: "2026-12-09" },
+  { bank: "BOJ",  name: "日銀 金融政策決定会合", start: "2026-12-17", end: "2026-12-18" },
+];
+export const CENTRAL_BANK_VERIFIED_AT = "2026-09-14";
+
+/** 会合の releaseId 代替 (FRED の ID と衝突しない負数) */
+export const CENTRAL_BANK_RELEASE_ID: Record<CentralBankMeeting["bank"], number> = { FOMC: -1, BOJ: -2 };
+
+export const CENTRAL_BANK_PLAYBOOKS: Record<CentralBankMeeting["bank"], EventPlaybook> = {
+  FOMC: {
+    checkBefore: [
+      "FedWatch の織り込み (据え置き/25bp の確率)。会合結果そのものより【織り込みとの差】と声明・会見のトーンが動かす",
+      "SEP (経済見通し) 回か — 四半期末の会合はドットチャートが出て金利パスの修正が効く",
+      "直前の CPI・雇用統計の方向 (どちらに身構えているか)",
+    ],
+    ifHot: "タカ派 (据え置き長期化・引き締め示唆) → 米金利↑・ドル高円安・ナスダック↓。東京では銀行・保険に追い風、半導体・高PERグロースに逆風。円安で輸出は相殺されがち",
+    ifCool: "ハト派 → 金利↓・円高方向。グロース・半導体に買い戻し、銀行・保険は小反落、輸出に円高の逆風",
+    unknowable: [
+      "会見の一言で方向が反転すること (声明と会見で市場の解釈が分かれた回は多い)",
+      "結果が予想どおりでも『出尽くし』で逆に動くか",
+      "日銀会合と同週の場合の合成 (為替の綱引き)",
+    ],
+  },
+  BOJ: {
+    checkBefore: [
+      "利上げの織り込み (OIS/報道)。『今回か次回か』の観測が直前に大きく動く",
+      "展望レポート回か (1・4・7・10月) — 物価見通しの修正が効く",
+      "ドル円の水準と為替介入の警戒感 (会合結果と為替が同時に動く)",
+    ],
+    ifHot: "利上げ/タカ派 → 円高・金利↑。銀行 (8306/8316) ・保険 (8725/8750) に追い風、輸出 (7203/7269) と不動産に逆風。急な円高は輸出株の押し下げが先に出やすい",
+    ifCool: "据え置き/ハト派 → 円安・金利↓。輸出に追い風、銀行は『織り込みの巻き戻し』で下げることがある",
+    unknowable: [
+      "総裁会見のニュアンス (声明文より会見で動く)",
+      "結果公表の時刻が読めない (正午前後、昼休み中に出ることが多く、後場寄りにギャップが出る)",
+      "同週の FOMC との合成、為替介入の有無",
+    ],
+  },
+};
+
+/**
  * 安全弁: 年30回を超える"リリース"は定期イベントではなく連続配信フィードとみなし除外する。
  * FOMC の件と同じ事故 (毎日イベントが立つ) を、リスト追加時に自動で防ぐ。
  */

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   WATCHED_RELEASES, PLAYBOOKS, computeReaction, daysBetween, toJstImpactDate, looksLikeCalendarEvent,
+  CENTRAL_BANK_MEETINGS_2026, CENTRAL_BANK_PLAYBOOKS, CENTRAL_BANK_RELEASE_ID, CENTRAL_BANK_VERIFIED_AT,
   type EventHorizon, type MacroEvent, type ReactionStats, type EarningsEvent, type EventPlaybook,
 } from "@/lib/event-horizon";
 import { getCronOrigin } from "@/lib/cron-origin";
@@ -96,8 +97,29 @@ export async function GET(req: NextRequest) {
           }
         }),
       );
-      macro.sort((a, b) => a.date.localeCompare(b.date));
     }
+
+    // ── 中央銀行の会合 (公式ページ検証済みの静的日程。FRED に無いので別枚) ──
+    // 日銀は結果が日本時間の昼に出るので当日、FOMC は米国時間の発表なので翌営業日 (JST) に効く。
+    for (const bank of ["FOMC", "BOJ"] as const) {
+      const meetings = CENTRAL_BANK_MEETINGS_2026.filter((m) => m.bank === bank);
+      const past = meetings.map((m) => m.end).filter((d) => d < today);
+      const impactOf = (end: string) => (bank === "FOMC" ? toJstImpactDate(end) : end);
+      const reaction = past.length >= 3
+        ? computeReaction(meetings[0].name, past.map(impactOf), nikkeiByDate, tradingDays)
+        : null;
+      for (const m of meetings) {
+        const jst = impactOf(m.end);
+        if (jst < today || jst > until) continue;
+        macro.push({
+          date: jst, releaseDate: m.end, name: `${m.name} (${m.start.slice(5).replace("-", "/")}〜${m.end.slice(5).replace("-", "/")})`,
+          releaseId: CENTRAL_BANK_RELEASE_ID[bank],
+          daysAhead: daysBetween(today, jst), reaction,
+          playbook: CENTRAL_BANK_PLAYBOOKS[bank],
+        });
+      }
+    }
+    macro.sort((a, b) => a.date.localeCompare(b.date));
 
     // ── 決算 (指定銘柄) ──
     const earnings: EarningsEvent[] = [];
@@ -128,9 +150,10 @@ export async function GET(req: NextRequest) {
       windowDays,
       macro,
       earnings,
-      note: key
-        ? "日程は FRED の公式リリースカレンダーから取得しています。反応幅は過去3年の実測で、今後の予測ではありません。日銀会合など FRED に無い日程は含みません。"
-        : "FRED_API_KEY が未設定のため、マクロ日程を取得できません。",
+      note: (key
+        ? "米指標の日程は FRED の公式リリースカレンダーから取得しています。反応幅は過去の実測で、今後の予測ではありません。"
+        : "FRED_API_KEY が未設定のため、米指標の日程を取得できません。")
+        + ` FOMC・日銀会合の日程は公式ページで ${CENTRAL_BANK_VERIFIED_AT} に検証した2026年の静的リストです。`,
     };
     return NextResponse.json({ ok: true, horizon });
   } catch (e) {

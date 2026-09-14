@@ -11,6 +11,22 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TerrainBadge from "@/components/TerrainBadge";
 import { useTerrainLatest } from "@/lib/use-terrain-latest";
+import { useAuth } from "@/lib/auth-context";
+import { db } from "@/lib/firebase";
+import { collection, getDocs, limit, orderBy, query } from "firebase/firestore";
+
+/** 🤖 朝のAIブリーフィング (クラウドルーティンが書き、/api/briefing/agent が保存する) */
+interface AiBriefing {
+  date: string;
+  headline: string;
+  sections: { title: string; body: string }[];
+  holdingsCheck?: { ticker: string; name?: string; verdict: string; note: string }[];
+  doNots?: string[];
+  questions?: string[];
+  model?: string | null;
+  sources?: string[];
+  createdAt?: string;
+}
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
@@ -93,6 +109,20 @@ function dayContext(): DayContext {
 
 export default function BriefingPage() {
   const router = useRouter();
+  const { user } = useAuth();
+  const [aiBrief, setAiBrief] = useState<AiBriefing | null>(null);
+  const [aiOpen, setAiOpen] = useState(true);
+  useEffect(() => {
+    if (!user) return;
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, "users", user.uid, "aiBriefings"), orderBy("date", "desc"), limit(1)));
+        if (!snap.empty) setAiBrief(snap.docs[0].data() as AiBriefing);
+      } catch (e) {
+        console.warn("[briefing] AIブリーフィング取得失敗", e);
+      }
+    })();
+  }, [user]);
   const [data, setData] = useState<BriefingResp | null>(null);
   const [loading, setLoading] = useState(true);
   const [longCands, setLongCands] = useState<DaytradeCandidate[]>([]);
@@ -152,6 +182,69 @@ export default function BriefingPage() {
           前日から変わったものだけ。変化がなければ、それも一つの情報。
         </p>
       </div>
+
+      {/* 🤖 朝のAIブリーフィング (毎平日7:30、クラウドのOpus 5がCavkaのデータと世の中を読んで書く) */}
+      {aiBrief && (
+        <div className="border" style={{ borderColor: "rgba(244,114,182,0.4)", background: "rgba(244,114,182,0.05)" }}>
+          <button onClick={() => setAiOpen(!aiOpen)} className="w-full text-left p-4 flex items-start gap-3">
+            <span className="text-2xl">🐦</span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[11px] tracking-[0.12em] uppercase" style={{ ...MONO, color: "#f472b6" }}>
+                Cavka 朝のブリーフィング — {aiBrief.date}
+                {aiBrief.date !== new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10) && (
+                  <span className="ml-2 opacity-70">(今日の分はまだ届いていません)</span>
+                )}
+              </span>
+              <span className="block text-[16px] font-bold text-[var(--color-text)] mt-1 leading-snug">{aiBrief.headline}</span>
+            </span>
+            <span className="text-[var(--color-text-secondary)] text-sm">{aiOpen ? "▲" : "▼"}</span>
+          </button>
+          {aiOpen && (
+            <div className="px-4 pb-4 space-y-4">
+              {aiBrief.sections.map((sec, i) => (
+                <div key={i}>
+                  <div className="text-[12px] font-bold mb-1" style={{ color: "#f472b6" }}>{sec.title}</div>
+                  <div className="text-[13px] text-[var(--color-text)] leading-relaxed whitespace-pre-wrap">{sec.body}</div>
+                </div>
+              ))}
+              {aiBrief.holdingsCheck && aiBrief.holdingsCheck.length > 0 && (
+                <div>
+                  <div className="text-[12px] font-bold mb-1" style={{ color: "#f472b6" }}>保有の点検</div>
+                  <div className="space-y-1">
+                    {aiBrief.holdingsCheck.map((h, i) => (
+                      <div key={i} className="text-[12px] flex gap-2 items-baseline">
+                        <button onClick={() => router.push(`/stock/${h.ticker}`)} className="font-bold shrink-0" style={{ ...MONO, color: "var(--color-accent)" }}>{h.ticker}</button>
+                        <span className="shrink-0">{h.name ?? ""}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ background: "rgba(255,255,255,0.06)" }}>{h.verdict}</span>
+                        <span className="text-[var(--color-text-secondary)]">{h.note}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {aiBrief.doNots && aiBrief.doNots.length > 0 && (
+                <div className="p-3 border" style={{ borderColor: "rgba(255,176,0,0.35)", background: "rgba(255,176,0,0.05)" }}>
+                  <div className="text-[12px] font-bold mb-1" style={{ color: "#ffb000" }}>🚫 今日やらないこと</div>
+                  <ul className="text-[13px] space-y-0.5">
+                    {aiBrief.doNots.map((d, i) => <li key={i}>・{d}</li>)}
+                  </ul>
+                </div>
+              )}
+              {aiBrief.questions && aiBrief.questions.length > 0 && (
+                <div>
+                  <div className="text-[12px] font-bold mb-1" style={{ color: "#f472b6" }}>❓ Cavkaからの問い</div>
+                  <ul className="text-[13px] space-y-0.5 text-[var(--color-text)]">
+                    {aiBrief.questions.map((q, i) => <li key={i}>・{q}</li>)}
+                  </ul>
+                </div>
+              )}
+              <div className="text-[10px] text-[var(--color-text-secondary)] opacity-70" style={MONO}>
+                {aiBrief.model ?? "cloud routine"} / 数字はあなたが決める。これは判断材料の整理であって指示ではありません
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 時間帯コンテキスト: 玄関はいま何をすべきかを知っている */}
       {ctx === "market" && (

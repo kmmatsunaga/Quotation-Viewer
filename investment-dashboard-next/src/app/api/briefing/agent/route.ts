@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { BigQuery } from "@google-cloud/bigquery";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 import { getCronOrigin } from "@/lib/cron-origin";
 import { getJpNameMap } from "@/lib/jp-stocks-cache";
@@ -27,6 +28,63 @@ export const maxDuration = 120;
 
 const KEY = process.env.BRIEFING_API_KEY;
 const YF = { "User-Agent": "Mozilla/5.0" };
+const BQ_PROJECT = "booking-data-388605";
+const P = `${BQ_PROJECT}.cavka`;
+
+/**
+ * 🌡 市場の雰囲気 (2026-09-14 ユーザー要望「保有以外の話題も欲しい。どんな雰囲気か」)
+ * daily_features の最新5営業日から、騰落・高値安値銘柄数・出来高の中央値と、
+ * セクター循環 (当日/5日/20日の上位・下位) を取る。売買代金1億以上の銘柄のみ。
+ */
+async function fetchMood(): Promise<unknown> {
+  try {
+    const raw = process.env.BQ_SERVICE_ACCOUNT_JSON;
+    if (!raw) return { error: "BQ_SERVICE_ACCOUNT_JSON is not set" };
+    const bq = new BigQuery({ projectId: BQ_PROJECT, credentials: JSON.parse(raw) });
+    const [[breadth], [sectors]] = await Promise.all([
+      bq.query({
+        location: "asia-northeast1",
+        query: `
+          WITH days AS (SELECT DISTINCT date FROM \`${P}.daily_features\` ORDER BY date DESC LIMIT 5)
+          SELECT FORMAT_DATE('%Y-%m-%d', date) AS date, COUNT(*) AS n,
+                 COUNTIF(dayChangePct > 0) AS up, COUNTIF(dayChangePct < 0) AS down,
+                 COUNTIF(isHigh20) AS high20, COUNTIF(isLow20) AS low20,
+                 COUNTIF(isHigh60) AS high60, COUNTIF(isLow60) AS low60,
+                 ROUND(APPROX_QUANTILES(dayChangePct, 2)[OFFSET(1)], 2) AS medianChangePct,
+                 ROUND(APPROX_QUANTILES(volumeRatio, 2)[OFFSET(1)], 2) AS medianVolumeRatio,
+                 ROUND(AVG(nikkeiChangePct), 2) AS nikkeiChangePct
+          FROM \`${P}.daily_features\`
+          WHERE date IN (SELECT date FROM days) AND turnover >= 1e8
+          GROUP BY date ORDER BY date DESC`,
+      }),
+      bq.query({
+        location: "asia-northeast1",
+        query: `
+          WITH latest AS (SELECT MAX(date) AS d FROM \`${P}.daily_features\`)
+          SELECT sector, COUNT(*) AS n,
+                 ROUND(AVG(dayChangePct), 2) AS chg1,
+                 ROUND(AVG(ret5dPct), 2) AS chg5,
+                 ROUND(AVG(ret20dPct), 2) AS chg20
+          FROM \`${P}.daily_features\`, latest
+          WHERE date = latest.d AND turnover >= 1e8 AND sector IS NOT NULL
+          GROUP BY sector HAVING n >= 5
+          ORDER BY chg1 DESC`,
+      }),
+    ]);
+    const sec = sectors as { sector: string; n: number; chg1: number; chg5: number; chg20: number }[];
+    const by20 = [...sec].sort((a, b) => b.chg20 - a.chg20);
+    return {
+      note: "売買代金1億円以上の銘柄が母集団。breadth は直近5営業日 (新しい順)。sectors は当日騰落の上位/下位と、20日リターンの上位/下位 (循環の主役と脇役)",
+      breadth,
+      sectors: {
+        todayTop: sec.slice(0, 6), todayBottom: sec.slice(-6).reverse(),
+        month20Top: by20.slice(0, 6), month20Bottom: by20.slice(-6).reverse(),
+      },
+    };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
 
 function authorized(req: NextRequest): boolean {
   const k = req.headers.get("x-briefing-key");
@@ -109,13 +167,15 @@ export async function GET(req: NextRequest) {
 
     // 2. 保有の現在値 (Yahoo) + 各種内部API (並列)
     const tickersParam = jpTickers.join(",");
-    const [prices, compass, ops, events, riskFlags, patterns, ...marketSnaps] = await Promise.all([
+    const [prices, compass, ops, events, riskFlags, patterns, mood, ...marketSnaps] = await Promise.all([
       Promise.all(holdings.map((h) => yfSnapshot(h.market === "JP" ? `${h.ticker}.T` : h.ticker))),
       getJson(`${origin}/api/market-compass`),
       getJson(`${origin}/api/ops/health`),
-      getJson(`${origin}/api/events/horizon?days=7${tickersParam ? `&tickers=${tickersParam}` : ""}`),
+      // 14日先まで: 「今後どんなイベントがあるか」を地図として渡す (macro[].playbook に読み方つき)
+      getJson(`${origin}/api/events/horizon?days=14${tickersParam ? `&tickers=${tickersParam}` : ""}`),
       tickersParam ? getJson(`${origin}/api/stocks/risk-flags?tickers=${tickersParam}`) : Promise.resolve({ flags: [] }),
       tickersParam ? getJson(`${origin}/api/stocks/patterns?tickers=${tickersParam}`) : Promise.resolve({ patterns: {} }),
+      fetchMood(),
       yfSnapshot("^N225"), yfSnapshot("^GSPC"), yfSnapshot("^IXIC"), yfSnapshot("^SOX"),
       yfSnapshot("JPY=X"), yfSnapshot("CL=F"), yfSnapshot("^VIX"), yfSnapshot("^TNX"),
     ]);
@@ -179,7 +239,12 @@ export async function GET(req: NextRequest) {
       generatedAt: new Date().toISOString(),
       today,
       market: { n225, spx, ixic, sox, usdjpy, wti, vix, us10y },
-      regime: { date: regime.date ?? null, low60Pct: regime.low60Pct ?? null, high60Pct: regime.high60Pct ?? null },
+      regime: {
+        date: regime.date ?? null, low60Pct: regime.low60Pct ?? null, low20Pct: regime.low20Pct ?? null, high60Pct: regime.high60Pct ?? null,
+        // 潮位の向き: 直近10営業日の履歴 (上がっている=洗い流しが深まっている)
+        history: ((regime.history ?? []) as { date: string; low60Pct: number }[]).slice(-10),
+      },
+      mood,
       compass: (compass as { compass?: unknown }).compass ?? compass,
       holdings: holdingsWithPx,
       recentTransactions: txSnap.docs.map((d) => { const t = d.data(); return { date: t.date, type: t.type, ticker: t.ticker, name: t.name, shares: t.shares, price: t.price, account: t.account ?? null }; }),

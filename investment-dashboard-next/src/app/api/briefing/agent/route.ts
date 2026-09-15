@@ -250,8 +250,22 @@ export async function GET(req: NextRequest) {
       holdings: holdingsWithPx,
       recentTransactions: txSnap.docs.map((d) => { const t = d.data(); return { date: t.date, type: t.type, ticker: t.ticker, name: t.name, shares: t.shares, price: t.price, account: t.account ?? null }; }),
       ifThenRules: rulesSnap.docs.map((d) => { const r = d.data(); delete r.createdAt; return { id: d.id, ...r }; }),
-      riskFlags: (riskFlags as { flags?: unknown[] }).flags ?? [],
-      patterns: (patterns as { patterns?: Record<string, unknown> }).patterns ?? {},
+      riskFlags: ((riskFlags as { flags?: { ticker: string }[] }).flags ?? []).map((f) => ({
+        ...f, name: holdings.find((h) => h.ticker === f.ticker)?.name ?? names.get(f.ticker) ?? f.ticker,
+      })),
+      // patterns API の name は Yahoo の英語名 (JAPAN PETROLEUM EXPLORATION CO)。日本語名に差し替える。
+      // 2026-09-15 ユーザー指摘「銘柄コードの表現は分かりにくい」— 材料側から名前を徹底する
+      patterns: Object.fromEntries(
+        Object.entries((patterns as { patterns?: Record<string, { name?: string }> }).patterns ?? {}).map(([t, v]) => [
+          t, { ...v, name: holdings.find((h) => h.ticker === t)?.name ?? names.get(t) ?? v?.name ?? t },
+        ]),
+      ),
+      /** 銘柄コード → 会社名 (本文で必ず「会社名(コード)」と書くための辞書。おすすめ・保有・取引の全銘柄) */
+      nameOf: Object.fromEntries([
+        ...holdings.map((h) => [h.ticker, h.name]),
+        ...Object.values(horizons).flat().map((p) => [p.ticker, p.name]),
+        ...txSnap.docs.map((d) => [d.data().ticker as string, (d.data().name as string) ?? names.get(d.data().ticker) ?? d.data().ticker]),
+      ].filter(([t, n]) => t && n)),
       events,
       recommendations: { generatedAt: rec?.generatedAt ?? null, ...recommendations },
       arena,

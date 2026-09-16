@@ -243,6 +243,21 @@ function notify(title: string, body: string, critical = false) {
   else beep();
 }
 
+/** sparkline API の上限 (30銘柄/回) を越えないよう分割して並列取得し、entries を結合する */
+async function fetchSparklineChunks(tickers: string[], tf: string): Promise<Record<string, unknown>> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < tickers.length; i += 30) chunks.push(tickers.slice(i, i + 30));
+  const results = await Promise.all(
+    chunks.map((c) =>
+      fetch(`/api/stocks/sparkline?tickers=${c.join(",")}&tf=${tf}`)
+        .then((r) => r.json())
+        .then((j) => (j.entries ?? {}) as Record<string, unknown>)
+        .catch(() => ({} as Record<string, unknown>)),
+    ),
+  );
+  return Object.assign({}, ...results);
+}
+
 export default function WarroomPage() {
   const router = useRouter();
   const { user } = useAuth();
@@ -516,12 +531,21 @@ export default function WarroomPage() {
       const { auth } = await import("@/lib/firebase");
       const token = await auth.currentUser?.getIdToken();
       if (!token) return;
-      const res = await fetch(`/api/warroom?tickers=${watchlist.join(",")}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json();
-      if (!json.ok) { setError(json.error ?? "取得失敗"); return; }
-      const newEntries = json.entries as Entry[];
+      // /api/warroom は1回20銘柄まで (立花の板取得)。監視が20を超えると21件目以降のカードが
+      // 出ない不具合があった (2026-09-16 ユーザー指摘「数が多いと全部表示されない」)。
+      // 20件ずつ【逐次】取得して結合する (並列だと立花セッションを同時に複数張ることになる)。
+      const newEntries: Entry[] = [];
+      let lastError: string | null = null;
+      for (let i = 0; i < watchlist.length; i += 20) {
+        const chunk = watchlist.slice(i, i + 20);
+        const res = await fetch(`/api/warroom?tickers=${chunk.join(",")}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const json = await res.json();
+        if (!json.ok) { lastError = json.error ?? "取得失敗"; continue; }
+        newEntries.push(...(json.entries as Entry[]));
+      }
+      if (newEntries.length === 0) { setError(lastError ?? "取得失敗"); return; }
 
       // ── アラート判定 (前回 poll との差分) ──
       if (alertsOn) {
@@ -603,13 +627,13 @@ export default function WarroomPage() {
   // ミニチャート取得 (2分ごと。板ポーリングとは別系統)
   useEffect(() => {
     if (watchlist.length === 0) { setCharts({}); return; }
+    // sparkline API は1回30銘柄まで → 30件ずつ並列取得して結合
     const load = () =>
-      fetch(`/api/stocks/sparkline?tickers=${watchlist.join(",")}&tf=1m`)
-        .then((r) => r.json())
-        .then((j) => {
+      fetchSparklineChunks(watchlist, "1m")
+        .then((entries) => {
           const next: Record<string, number[]> = {};
           const times: Record<string, { start: string | null; end: string | null }> = {};
-          for (const [t, e] of Object.entries((j.entries ?? {}) as Record<string, { closes: number[]; startTime?: string | null; endTime?: string | null }>)) {
+          for (const [t, e] of Object.entries(entries as Record<string, { closes: number[]; startTime?: string | null; endTime?: string | null }>)) {
             next[t] = e.closes ?? [];
             times[t] = { start: e.startTime ?? null, end: e.endTime ?? null };
           }
@@ -627,11 +651,10 @@ export default function WarroomPage() {
   useEffect(() => {
     if (watchlist.length === 0) { setRet5dPrior({}); return; }
     const load = () =>
-      fetch(`/api/stocks/sparkline?tickers=${watchlist.join(",")}&tf=1mo`)
-        .then((r) => r.json())
-        .then((j) => {
+      fetchSparklineChunks(watchlist, "1mo")
+        .then((entries) => {
           const next: Record<string, number> = {};
-          for (const [t, e] of Object.entries((j.entries ?? {}) as Record<string, { closes: number[] }>)) {
+          for (const [t, e] of Object.entries(entries as Record<string, { closes: number[] }>)) {
             const c = e.closes ?? [];
             // closes 末尾は当日 (形成中) の可能性が高いので除外し、前日終値/6営業日前終値
             if (c.length >= 8 && c[c.length - 8] > 0) {

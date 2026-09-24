@@ -107,13 +107,13 @@ const PHASES: Phase[] = [
         ],
       },
       {
-        id: "s6", n: 6, title: "出口を先に3つ決めてから注文", lead: "数字は全部あなたが決める",
+        id: "s6", n: 6, title: "出口3つと枚数を先に決めてから注文", lead: "数字は全部あなたが決める",
         points: [
           "① テーゼ点検日 (次の決算): 買った理由の一文がまだ真か確認する日",
           "② 安全線 (例: −X%): 破ったら理由を問わず退出する線",
           "③ 目標か期限: どこまで / いつまで待つか",
-          "決めたら if-then に登録して、未来の自分に手紙を残す",
-          "入り方は半分ずつが推奨 (全額一発は判断の余地を殺す)",
+          "⚖ 枚数: 1銘柄は全体の上限%まで。値動きの荒い銘柄 (日次±5%超) は上限の半分まで — タイミングは運が混じるが、枚数は100%自分で決められる",
+          "決めたら if-then に登録して、未来の自分に手紙を残す。入り方は半分ずつが推奨",
         ],
         links: [
           { href: "/if-then", label: "🎯 if-then" },
@@ -184,6 +184,8 @@ export default function PlaybookPage() {
   const [showDropped, setShowDropped] = useState(false);
   const [, bump] = useState(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ⚖ 1銘柄の上限% (ポートフォリオの集中度バッジが読む)。数字はユーザーが決める
+  const [sizeCapPct, setSizeCapPct] = useState<number>(20);
 
   useEffect(() => {
     void ensureStockNames();
@@ -197,6 +199,8 @@ export default function PlaybookPage() {
         const snap = await getDoc(doc(db, "users", user.uid, "settings", "playbook"));
         const list = (snap.data()?.candidates ?? []) as Candidate[];
         setCands(list);
+        const cap = snap.data()?.sizeCapPct;
+        if (typeof cap === "number" && cap > 0) setSizeCapPct(cap);
       } catch (e) {
         console.error("[playbook] 読み込み失敗", e);
       } finally {
@@ -210,7 +214,7 @@ export default function PlaybookPage() {
     if (!user) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      setDoc(doc(db, "users", user.uid, "settings", "playbook"), { candidates: list, updatedAt: new Date().toISOString() })
+      setDoc(doc(db, "users", user.uid, "settings", "playbook"), { candidates: list, updatedAt: new Date().toISOString() }, { merge: true })
         .catch((e) => console.error("[playbook] 保存失敗", e));
     }, 800);
   }, [user]);
@@ -250,6 +254,13 @@ export default function PlaybookPage() {
   };
 
   const riskFlags = useRiskFlags(cands.filter((c) => c.status !== "dropped").map((c) => c.ticker));
+
+  const saveSizeCap = (v: number) => {
+    setSizeCapPct(v);
+    if (!user || !(v > 0)) return;
+    setDoc(doc(db, "users", user.uid, "settings", "playbook"), { sizeCapPct: v }, { merge: true })
+      .catch((e) => console.error("[playbook] 上限%の保存失敗", e));
+  };
   const visible = cands.filter((c) => showDropped || c.status !== "dropped");
   const droppedCount = cands.filter((c) => c.status === "dropped").length;
 
@@ -284,6 +295,16 @@ export default function PlaybookPage() {
                     </li>
                   ))}
                 </ul>
+                {s.id === "s6" && (
+                  <div className="mt-2 flex items-center gap-2 text-[12px]">
+                    <span>⚖ 1銘柄の上限</span>
+                    <input type="number" min={1} max={100} value={sizeCapPct}
+                      onChange={(e) => saveSizeCap(Number(e.target.value))}
+                      className="w-16 text-[12px] px-2 py-0.5 rounded bg-transparent border border-white/15 text-right" style={MONO} />
+                    <span>%</span>
+                    <span className="text-[10px] text-[var(--color-text-secondary)]">— 超えるとポートフォリオに ⚖ が出ます</span>
+                  </div>
+                )}
                 <div className="flex gap-1.5 flex-wrap mt-2">
                   {s.links.map((l) => (
                     <Link key={l.href} href={l.href}

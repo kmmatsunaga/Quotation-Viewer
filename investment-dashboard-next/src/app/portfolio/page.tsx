@@ -25,6 +25,8 @@ import {
   type OtherAsset,
 } from "@/lib/firestore";
 import { syncRakutenMail } from "@/lib/rakuten-sync";
+import { db } from "@/lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
 import {
   getPortfolioSnapshots,
   savePortfolioSnapshot,
@@ -81,6 +83,23 @@ interface TickerGroup {
 
 type TabId = "holdings" | "account" | "history" | "others";
 
+/**
+ * ⚖ 集中度バッジ: 1銘柄が株式全体の上限% (プレイブックで設定、既定20%) を超えたときだけ表示 (2026-09-24)。
+ * 東洋エンジ100株が全体の45%を占めていた反省から。タイミングは運が混じるが、枚数は自分で決められる。
+ */
+function concentrationBadge(pct: number | null, capPct: number) {
+  if (pct == null || pct <= capPct) return null;
+  return (
+    <span
+      title={`この1銘柄が株式全体の${pct.toFixed(0)}% (上限 ${capPct}%はプレイブックで変更できます)`}
+      className="text-[8px] px-1 py-0.5 ml-1 font-bold align-middle"
+      style={{ background: "rgba(255,176,0,0.16)", color: "#ffb000", border: "1px solid rgba(255,176,0,0.4)", borderRadius: 2, fontFamily: "'JetBrains Mono', monospace" }}
+    >
+      ⚖{pct.toFixed(0)}%
+    </span>
+  );
+}
+
 /** NISA バッジ: グループ内のロットに NISA 口座のものがあれば表示 (2026-09-11) */
 function nisaBadge(lots: { account?: string; shares: number }[]) {
   const nisa = lots.filter((l) => l.account === "nisa");
@@ -102,6 +121,14 @@ export default function PortfolioPage() {
   const { user } = useAuth();
   const router = useRouter();
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  // ⚖ 1銘柄の上限% (users/{uid}/settings/playbook.sizeCapPct、既定20)
+  const [sizeCapPct, setSizeCapPct] = useState(20);
+  useEffect(() => {
+    if (!user) return;
+    getDoc(doc(db, "users", user.uid, "settings", "playbook"))
+      .then((s) => { const v = s.data()?.sizeCapPct; if (typeof v === "number" && v > 0) setSizeCapPct(v); })
+      .catch(() => {});
+  }, [user]);
   const [snapshots, setSnapshots] = useState<PortfolioSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -1390,7 +1417,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}</div>
+                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? (g.totalMarketValueJpy / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>
@@ -1458,7 +1485,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}</div>
+                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? (g.totalMarketValueJpy / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>

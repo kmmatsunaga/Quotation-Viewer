@@ -19,7 +19,9 @@ import {
   updateOtherAsset,
   deleteOtherAsset,
   calcCommission,
+  getTrades,
   type Holding,
+  type HoldingLayer,
   type AccountBalance,
   type Transaction,
   type OtherAsset,
@@ -84,6 +86,25 @@ interface TickerGroup {
 type TabId = "holdings" | "account" | "history" | "others";
 
 /**
+ * 🧭 資産の3層 (2026-09-24 ユーザーの運用方針):
+ *   🌳 本当の長期 = NISA枠 (退場条件がほぼ想定できない銘柄だけ、値段で動かさない)
+ *   🏔 長期       = 特定口座の中期〜長期 (決算点検日で見直す)
+ *   ⚔ 勝負       = スイング〜短期 (出口3つ+枚数を先に決めて入る)
+ * 蛇口は一方通行: 勝負の利益の一部を🌳/🏔へ積む。負けても長期層を売って補充しない。
+ */
+const LAYERS: Record<HoldingLayer, { emoji: string; label: string; color: string }> = {
+  core:  { emoji: "🌳", label: "本当の長期", color: "#4ade80" },
+  long:  { emoji: "🏔", label: "長期",       color: "#a78bfa" },
+  trade: { emoji: "⚔", label: "勝負",       color: "#facc15" },
+};
+const LAYER_CYCLE: HoldingLayer[] = ["long", "trade", "core"];
+/** 蛇口の起点日: この日以降の🌳/🏔への買いを「勝負→長期へ積んだ額」として数える */
+const VALVE_START = "2026-09-24";
+function layerOf(h: { layer?: HoldingLayer; account?: string }): HoldingLayer | null {
+  return h.layer ?? (h.account === "nisa" ? "core" : null);
+}
+
+/**
  * ⚖ 集中度バッジ: 1銘柄が株式全体の上限% (プレイブックで設定、既定20%) を超えたときだけ表示 (2026-09-24)。
  * 東洋エンジ100株が全体の45%を占めていた反省から。タイミングは運が混じるが、枚数は自分で決められる。
  */
@@ -121,6 +142,24 @@ export default function PortfolioPage() {
   const { user } = useAuth();
   const router = useRouter();
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  // 🧭 蛇口: 勝負層の実現損益 (ジャーナルの決済済みトレード、今年分)
+  const [closedPnlYtd, setClosedPnlYtd] = useState<number | null>(null);
+  useEffect(() => {
+    if (!user) return;
+    getTrades(user.uid)
+      .then((ts) => {
+        const y = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 4);
+        setClosedPnlYtd(ts.filter((t) => t.status === "closed" && (t.exitAt ?? "").startsWith(y)).reduce((s, t) => s + (t.pnl ?? 0), 0));
+      })
+      .catch(() => setClosedPnlYtd(null));
+  }, [user]);
+  const setGroupLayer = async (lots: Holding[], layer: HoldingLayer) => {
+    if (!user) return;
+    const targets = lots.filter((l) => l.id && l.account !== "nisa");
+    setHoldings((prev) => prev.map((h) => (targets.some((t) => t.id === h.id) ? { ...h, layer } : h)));
+    await Promise.all(targets.map((l) => updateHolding(user.uid, l.id!, { layer })));
+  };
+
   // ⚖ 1銘柄の上限% (users/{uid}/settings/playbook.sizeCapPct、既定20)
   const [sizeCapPct, setSizeCapPct] = useState(20);
   useEffect(() => {
@@ -776,6 +815,28 @@ export default function PortfolioPage() {
     return `¥${Math.round(v).toLocaleString("ja-JP")}`;
   };
 
+  /** 層タグ: NISAロットは常に🌳 (自動)。それ以外のロットはタップで 🏔→⚔→🌳 と回る */
+  const layerChip = (lots: Holding[]) => {
+    const nonNisa = lots.filter((l) => l.account !== "nisa");
+    if (nonNisa.length === 0) return null;   // 全ロットNISA = 🌳 は NISA バッジが語る
+    const cur = layerOf(nonNisa[0]);
+    const next = LAYER_CYCLE[(cur ? LAYER_CYCLE.indexOf(cur) + 1 : 0) % LAYER_CYCLE.length];
+    const m = cur ? LAYERS[cur] : null;
+    return (
+      <button
+        onClick={(e) => { e.stopPropagation(); void setGroupLayer(nonNisa, next); }}
+        title={cur ? `${m!.label} — タップで ${LAYERS[next].emoji}${LAYERS[next].label} に` : "層が未分類 — タップで 🏔長期 に (さらにタップで ⚔勝負 → 🌳)"}
+        className="text-[8px] px-1 py-0.5 ml-1 font-bold align-middle"
+        style={{
+          background: m ? `${m.color}22` : "transparent", color: m ? m.color : "var(--color-text-secondary)",
+          border: `1px ${m ? "solid" : "dashed"} ${m ? m.color + "66" : "rgba(255,255,255,0.25)"}`, borderRadius: 2, fontFamily: "'JetBrains Mono', monospace",
+        }}
+      >
+        {m ? `${m.emoji}${m.label}` : "層?"}
+      </button>
+    );
+  };
+
   // 各銘柄の評価額計算
   const holdingsWithValue: HoldingWithValue[] = holdings.map((h) => {
     const p = prices[h.ticker];
@@ -827,6 +888,20 @@ export default function PortfolioPage() {
   const totalPnlJpy = totalValueJpy - totalCostJpy;
   const totalPnlPct = totalCostJpy > 0 ? (totalPnlJpy / totalCostJpy) * 100 : 0;
   const uniqueTickerCount = tickerGroups.length;
+
+  // === 🧭 3層の集計 ===
+  const layerStats = (["core", "long", "trade"] as HoldingLayer[]).map((L) => {
+    const hs = holdingsWithValue.filter((h) => layerOf(h) === L);
+    const value = hs.reduce((s, h) => s + (h.marketValueJpy ?? h.costBasisJpy), 0);
+    const cost = hs.reduce((s, h) => s + h.costBasisJpy, 0);
+    return { layer: L, tickers: new Set(hs.map((h) => h.ticker)).size, value, cost, pnl: value - cost };
+  });
+  const unassignedCount = new Set(holdingsWithValue.filter((h) => layerOf(h) === null).map((h) => h.ticker)).size;
+  // 蛇口: 起点日以降に🌳/🏔の銘柄へ入れた買い金額 (ミニ株の積み上げ)
+  const longLayerKeys = new Set(holdings.filter((h) => { const L = layerOf(h); return L === "core" || L === "long"; }).map((h) => `${h.ticker}|${h.account ?? "specific"}`));
+  const pouredToLong = transactions
+    .filter((t) => t.type === "buy" && t.date >= VALVE_START && t.ticker && longLayerKeys.has(`${t.ticker}|${t.account ?? "specific"}`))
+    .reduce((s, t) => s + (t.amount ?? 0), 0);
 
   // === カテゴリ別小計 ===
   // 国内株式
@@ -1083,6 +1158,45 @@ export default function PortfolioPage() {
         <>
           {/* 💰 弾薬庫 (現金比率 × レジーム測定器の投入目安) */}
           <WarChestCard cashJpy={cashJpyTotal} totalAssets={totalValueJpy + cashJpyTotal} />
+
+          {/* 🧭 資産の3層 — 4行だけ。タグは銘柄名の横でタップして付ける */}
+          {holdings.length > 0 && (
+            <div className="border px-4 py-3" style={{ borderColor: "var(--color-border)", background: "var(--bg-card)" }}>
+              <div className="grid gap-y-1.5" style={{ gridTemplateColumns: "auto 1fr auto auto auto", columnGap: "0.75rem" }}>
+                {layerStats.map((st) => {
+                  const m = LAYERS[st.layer];
+                  const share = totalValueJpy > 0 ? (st.value / totalValueJpy) * 100 : 0;
+                  const up = st.pnl >= 0;
+                  return (
+                    <div key={st.layer} className="contents text-[12px]">
+                      <span className="font-bold" style={{ color: m.color }}>{m.emoji} {m.label}</span>
+                      <span className="text-[var(--color-text-secondary)] text-[11px]" style={MONO}>{st.tickers}銘柄 · {share.toFixed(0)}%</span>
+                      <span className="text-right" style={MONO}>¥{Math.round(st.value).toLocaleString("ja-JP")}</span>
+                      <span className="text-right" style={{ ...MONO, color: st.tickers === 0 ? "var(--color-text-secondary)" : up ? "var(--color-up)" : "var(--color-down)" }}>
+                        {st.tickers === 0 ? "—" : `${up ? "+" : ""}${Math.round(st.pnl).toLocaleString("ja-JP")}`}
+                      </span>
+                      <span className="text-right text-[11px]" style={{ ...MONO, color: st.tickers === 0 ? "var(--color-text-secondary)" : up ? "var(--color-up)" : "var(--color-down)" }}>
+                        {st.tickers === 0 || st.cost === 0 ? "" : `${up ? "+" : ""}${((st.pnl / st.cost) * 100).toFixed(1)}%`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-2 pt-2 text-[11px] flex flex-wrap gap-x-4 gap-y-1" style={{ borderTop: "1px solid var(--color-border)", ...MONO }}>
+                <span title="ジャーナルの決済済みトレードの損益 (今年)。勝負層の成績">
+                  ⚔ 実現損益(今年) <span style={{ color: (closedPnlYtd ?? 0) >= 0 ? "var(--color-up)" : "var(--color-down)" }}>
+                    {closedPnlYtd == null ? "—" : `${closedPnlYtd >= 0 ? "+" : ""}¥${Math.round(closedPnlYtd).toLocaleString("ja-JP")}`}
+                  </span>
+                </span>
+                <span title={`${VALVE_START} 以降に 🌳/🏔 の銘柄へ入れた買い金額 (勝負の利益をミニ株で積む蛇口)`}>
+                  → 🌳🏔 へ積んだ額 ¥{Math.round(pouredToLong).toLocaleString("ja-JP")}
+                </span>
+                {unassignedCount > 0 && (
+                  <span className="text-[var(--color-text-secondary)]">未分類 {unassignedCount}銘柄 — 銘柄名の横の「層?」をタップ</span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 💴 預り金の検算 (食い違いがある時だけ出る) */}
           <CashReconcile
@@ -1417,7 +1531,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
+                        <div className="text-sm font-medium mt-0.5">{g.name}{layerChip(g.lots)}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>
@@ -1485,7 +1599,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
+                        <div className="text-sm mt-0.5">{g.name}{layerChip(g.lots)}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>

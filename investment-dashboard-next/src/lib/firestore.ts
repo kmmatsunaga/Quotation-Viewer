@@ -31,6 +31,7 @@ function userCol(uid: string, name: string) {
  * 同じ銘柄でも NISA と特定は【別の保有】として扱う。
  */
 export type AccountKind = "nisa" | "specific" | "general" | "unknown";
+export type HoldingLayer = "core" | "long" | "trade";
 
 export interface Holding {
   id?: string;
@@ -44,6 +45,8 @@ export interface Holding {
   source?: "manual" | "mail";  // mail = 楽天約定メールより自動反映
   sourceKeys?: string[];        // 反映済み fill キー (参照用)
   account?: AccountKind;        // 口座区分 (未設定の旧データは specific 扱い)
+  /** 資産の3層 (2026-09-24): core=🌳本当の長期(NISA) / long=🏔長期 / trade=⚔勝負(スイング〜短期)。未設定は NISA なら core、それ以外は未分類 */
+  layer?: HoldingLayer;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

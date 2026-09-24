@@ -49,6 +49,19 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Firebase 認証ヘルパ (/__/auth/iframe, /__/auth/handler) はアプリのページ内に
+        // 隠し iframe として埋め込まれて結果を返す。上の全体ルールの X-Frame-Options: DENY が
+        // ここにも付くと iframe が開けず、アカウント選択後に永遠にクルクルする
+        // (2026-09-24 ユーザー報告)。同一オリジンの埋め込みだけ許可する。
+        source: "/__/auth/:path*",
+        headers: [
+          {
+            key: "X-Frame-Options",
+            value: "SAMEORIGIN",
+          },
+        ],
+      },
+      {
         source: "/sw.js",
         headers: [
           {

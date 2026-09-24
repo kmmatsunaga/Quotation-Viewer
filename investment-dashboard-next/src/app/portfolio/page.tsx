@@ -1417,7 +1417,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? (g.totalMarketValueJpy / totalValueJpy) * 100 : null, sizeCapPct)}</div>
+                        <div className="text-sm font-medium mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>
@@ -1485,7 +1485,7 @@ export default function PortfolioPage() {
                           <span className="text-[9px] px-1 py-0.5" style={{ background: g.market === "US" ? "rgba(255,43,214,0.15)" : "rgba(0,240,255,0.15)", color: g.market === "US" ? "var(--color-accent-2)" : "var(--color-accent)", ...MONO }}>{g.market}</span>
                           <span className="text-[10px] text-[var(--color-accent)] tracking-[0.1em]" style={MONO}>{g.ticker}</span>
                         </div>
-                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? (g.totalMarketValueJpy / totalValueJpy) * 100 : null, sizeCapPct)}</div>
+                        <div className="text-sm mt-0.5">{g.name}{nisaBadge(g.lots)}{concentrationBadge(totalValueJpy > 0 ? ((g.totalMarketValueJpy ?? g.totalCostBasisJpy) / totalValueJpy) * 100 : null, sizeCapPct)}</div>
                         <EarningsBadge e={earningsMap[g.ticker]} />
                         {tickerPatterns[g.ticker] && (
                           <div className="mt-1"><PatternBadgeGroup patterns={tickerPatterns[g.ticker]} size="sm" /></div>

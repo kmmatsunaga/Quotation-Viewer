@@ -12,6 +12,7 @@
  * 板情報は立花 API = 日本株のみ。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -685,7 +686,7 @@ export default function WarroomPage() {
       {/* ヘッダ */}
       <div className="flex items-end justify-between flex-wrap gap-2">
         <div>
-          <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">⚔ 場中ウォールーム</h1>
+          <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">⚔ 場中ウォールーム<HelpTip id="warroom" /></h1>
           <p className="text-[14px] text-[var(--color-text-secondary)] mt-1.5 leading-relaxed">
             今日の監視銘柄だけを 15 秒間隔で追う戦闘画面 (日本株・板情報ベース)
           </p>

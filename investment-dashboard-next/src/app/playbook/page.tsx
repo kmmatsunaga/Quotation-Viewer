@@ -11,6 +11,7 @@
  *          users/{uid}/settings/playbook に保存 (スマホとPCで共有)。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { doc, getDoc, setDoc } from "firebase/firestore";
@@ -267,7 +268,7 @@ export default function PlaybookPage() {
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
       <div>
-        <h1 className="text-[22px] font-bold tracking-tight">🧭 中期プレイブック</h1>
+        <h1 className="text-[22px] font-bold tracking-tight">🧭 中期プレイブック<HelpTip id="playbook" /></h1>
         <p className="text-[12px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
           銘柄定め → 買う → 売る の7ステップ。<b>判断を「買う前」に前倒しして、保有中の自分からは判断力を奪う</b>ための流れ。
           相場の中の自分は一番信用できないので、冷静な夜の自分に全部決めさせる。

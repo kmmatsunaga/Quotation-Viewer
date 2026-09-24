@@ -1,5 +1,6 @@
 "use client";
 
+import HelpTip from "@/components/HelpTip";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -429,7 +430,7 @@ export default function ScreenerPage() {
       {/* ヘッダ */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">
-          🔍 スクリーナー <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// FUNDAMENTAL</span>
+          🔍 スクリーナー <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// FUNDAMENTAL</span><HelpTip id="screener" />
         </h1>
         <div className="flex items-center gap-2 flex-wrap">
           {terrain.ready && terrain.date && (

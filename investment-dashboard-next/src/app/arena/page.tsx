@@ -8,6 +8,7 @@
  * 全プレイヤーの売買に理由が残り、ラウンド終了後はそのまま検証データになる。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 
@@ -155,7 +156,7 @@ export default function ArenaPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 py-6">
       <div className="flex items-center gap-3 flex-wrap mb-1">
-        <h1 className="text-[18px] font-bold">⚔ Cavka Arena</h1>
+        <h1 className="text-[18px] font-bold">⚔ Cavka Arena<HelpTip id="arena" /></h1>
         <button onClick={() => createGame()} disabled={busy}
           className="text-[11px] px-3 py-1 rounded" style={{ background: "rgba(0,240,255,0.12)", color: "var(--color-accent, #00f0ff)" }}>
           + 新ラウンド (300万・3ヶ月)

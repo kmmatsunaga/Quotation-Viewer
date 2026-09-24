@@ -1,5 +1,6 @@
 "use client";
 
+import HelpTip from "@/components/HelpTip";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -142,7 +143,7 @@ export default function RecommendationsPage() {
       <div className="flex justify-between items-start flex-wrap gap-3">
         <div>
           <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">
-            🌟 おすすめ銘柄
+            🌟 おすすめ銘柄<HelpTip id="recommendations" />
           </h1>
           <p className="text-xs text-[var(--color-text-secondary)] mt-1" style={MONO}>
             短期=全銘柄スキャン / 中期=トレンド持続 / 長期=事業の質 — 時間軸ごとに別ロジックで選定。根拠つき。

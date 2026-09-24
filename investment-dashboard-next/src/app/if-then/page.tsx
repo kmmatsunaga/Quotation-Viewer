@@ -8,6 +8,7 @@
  * 焦った瞬間の判断を、冷静だった日の自分に代行させるための場所。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -79,7 +80,7 @@ export default function IfThenPage() {
   return (
     <div className="space-y-4 pb-24">
       <div>
-        <h1 className="text-lg font-bold" style={MONO}>🎯 if-then ルール</h1>
+        <h1 className="text-lg font-bold" style={MONO}>🎯 if-then ルール<HelpTip id="ifthen" /></h1>
         <p className="text-[12px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
           「こうなったら、こうする」を<b className="text-[var(--color-text)]">落ち着いている今のうちに</b>書いておきます。
           条件が成立した瞬間、Cavka は指示を出しません — <b className="text-[var(--color-text)]">あなたが書いた言葉をそのまま送り返します</b>。

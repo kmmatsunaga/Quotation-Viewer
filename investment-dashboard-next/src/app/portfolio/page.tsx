@@ -1,5 +1,6 @@
 "use client";
 
+import HelpTip from "@/components/HelpTip";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -986,7 +987,7 @@ export default function PortfolioPage() {
       {/* ヘッダ */}
       <div className="flex items-center justify-between">
         <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">
-          📊 資産 <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// PORTFOLIO</span>
+          📊 資産 <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// PORTFOLIO</span><HelpTip id="badges" />
         </h1>
         <div className="flex items-center gap-3">
           <button
@@ -1162,6 +1163,9 @@ export default function PortfolioPage() {
           {/* 🧭 資産の3層 — 4行だけ。タグは銘柄名の横でタップして付ける */}
           {holdings.length > 0 && (
             <div className="border px-4 py-3" style={{ borderColor: "var(--color-border)", background: "var(--bg-card)" }}>
+              <div className="flex items-center text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-secondary)] mb-1.5" style={MONO}>
+                🧭 資産の3層 <HelpTip id="layers" size={14} />
+              </div>
               <div className="grid gap-y-1.5" style={{ gridTemplateColumns: "auto 1fr auto auto auto", columnGap: "0.75rem" }}>
                 {layerStats.map((st) => {
                   const m = LAYERS[st.layer];
@@ -1191,6 +1195,7 @@ export default function PortfolioPage() {
                 <span title={`${VALVE_START} 以降に 🌳/🏔 の銘柄へ入れた買い金額 (勝負の利益をミニ株で積む蛇口)`}>
                   → 🌳🏔 へ積んだ額 ¥{Math.round(pouredToLong).toLocaleString("ja-JP")}
                 </span>
+                <HelpTip id="valve" size={14} />
                 {unassignedCount > 0 && (
                   <span className="text-[var(--color-text-secondary)]">未分類 {unassignedCount}銘柄 — 銘柄名の横の「層?」をタップ</span>
                 )}

@@ -1,5 +1,6 @@
 "use client";
 
+import HelpTip from "@/components/HelpTip";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -393,7 +394,7 @@ export default function PatternsPage() {
       {/* ヘッダ */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h1 className="text-[26px] font-bold tracking-tight text-[var(--color-text)]">
-          🕯 パターン <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// PATTERN SCREENER</span>
+          🕯 パターン <span className="text-[12px] text-[var(--color-accent)] font-normal align-middle" style={MONO}>// PATTERN SCREENER</span><HelpTip id="pattern-outcomes" />
         </h1>
         <div className="flex items-center gap-2 flex-wrap">
           {/* 時間軸 (4分割) */}

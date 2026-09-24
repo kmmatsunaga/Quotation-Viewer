@@ -7,6 +7,7 @@
  * 前日から変わったものだけを表示する。変化がなければ「変化なし」と堂々と言う。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TerrainBadge from "@/components/TerrainBadge";
@@ -176,7 +177,7 @@ export default function BriefingPage() {
       {/* ヘッダ */}
       <div>
         <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">
-          ☀ 今日の変化
+          ☀ 今日の変化<HelpTip id="ai-briefing" />
         </h1>
         <p className="text-[14px] text-[var(--color-text-secondary)] mt-1.5 leading-relaxed">
           前日から変わったものだけ。変化がなければ、それも一つの情報。

@@ -14,6 +14,7 @@
  *   ・検証待ちは残り日数ではなく【観測が何%貯まったか】で見せる。
  */
 
+import HelpTip from "@/components/HelpTip";
 import { useEffect, useState } from "react";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
@@ -84,7 +85,7 @@ export default function OpsPage() {
   if (!d) return <div className="max-w-4xl mx-auto px-4 py-6 text-[12px] text-[var(--color-text-secondary)]">診断中…</div>;
   if (!d.ok) return (
     <div className="max-w-4xl mx-auto px-4 py-6">
-      <h1 className="text-[18px] font-bold mb-2">🩺 データ管理</h1>
+      <h1 className="text-[18px] font-bold mb-2">🩺 データ管理<HelpTip id="ops" /></h1>
       <div className="rounded-lg px-3 py-3 text-[12px]" style={{ background: "rgba(248,113,113,0.10)", border: "1px solid rgba(248,113,113,0.3)" }}>
         <div className="font-semibold mb-1" style={{ color: "#f87171" }}>診断自体が失敗しました</div>
         <div className="text-[var(--color-text-secondary)]" style={MONO}>{d.error}</div>
@@ -102,7 +103,7 @@ export default function OpsPage() {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6">
-      <h1 className="text-[18px] font-bold mb-1">🩺 データ管理</h1>
+      <h1 className="text-[18px] font-bold mb-1">🩺 データ管理<HelpTip id="ops" /></h1>
       <p className="text-[12px] text-[var(--color-text-secondary)] mb-4">
         cronの報告ではなく<b>データが実際に届いたか</b>で判定しています。
         {d.today && <span className="ml-2" style={MONO}>{d.today} 時点</span>}

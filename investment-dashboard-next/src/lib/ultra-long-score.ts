@@ -37,6 +37,7 @@ export interface UltraInput {
   payoutRatio: number | null;      // %
   young?: boolean;                 // 🔰 上場浅い
   crowded?: boolean;               // 🗼 信用回転限界
+  sector?: string | null;          // Yahoo のセクター名 (金融は財務指標の意味が違うため別扱い)
 }
 
 export interface UltraGrades {
@@ -83,6 +84,13 @@ export function scoreUltraLong(f: UltraInput): UltraResult {
     else notes.push(`流動比率 ${f.currentRatio.toFixed(2)} — 短期の資金繰りに余裕なし`);
   } else finance += 4;
   finance = Math.min(30, finance);
+  // 金融 (銀行・証券・保険) は「総現金−総負債」も D/E も事業会社と意味が違う
+  // (預金や保険負債が負債に載る)。初回実測 (2026-09-25) で GS/MS/RJF が財務満点で
+  // 上位を占めたため、財務の配点を半分に抑えて事業会社と並べる。
+  if (f.sector && /financial/i.test(f.sector)) {
+    finance = Math.min(finance, 15);
+    notes.push("金融 — 財務指標は事業会社と比べられないため財務点を半分に");
+  }
 
   // 収益力 /25
   let quality = 0;

@@ -62,6 +62,12 @@ export const OPS_CHECKS: OpsCheck[] = [
     impact: "中期・長期の候補がここから出る。空だと候補ゼロになる",
   },
   {
+    key: "ultra_long_rankings", label: "超長期ランキング (10年+)", producer: "cron/ultra-long-rankings (日曜 JST09:00)",
+    kind: "firestore", ref: "ultra_long_rankings", dateFields: ["updatedAt"],
+    cadence: "weekly", maxLagDays: 10,
+    impact: "🌳長期層の候補の物差し。止まると財務体質の採点が古くなる (週1なので急がない)",
+  },
+  {
     key: "regime", label: "レジーム測定器", producer: "cron/daily-features",
     kind: "firestore", ref: "regime_gauge", dateFields: ["date", "updatedAt"],
     cadence: "weekday", maxLagDays: 3,

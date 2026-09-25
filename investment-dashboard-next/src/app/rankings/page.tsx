@@ -4,17 +4,29 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import TerrainBadge from "@/components/TerrainBadge";
 import { useTerrainLatest } from "@/lib/use-terrain-latest";
+import HelpTip from "@/components/HelpTip";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
-type Timeframe = "overall" | "short" | "mid" | "long";
+type Timeframe = "overall" | "short" | "mid" | "long" | "ultra";
 
 const TF_LABELS: Record<Timeframe, { label: string; icon: string; desc: string }> = {
-  overall: { label: "総合", icon: "📊", desc: "短中長 加重平均" },
+  overall: { label: "総合", icon: "📊", desc: "短中長 加重平均 (値動き)" },
   short:   { label: "短期", icon: "🔥", desc: "1〜4週で動きそう" },
   mid:     { label: "中期", icon: "📈", desc: "1〜6か月で勝負" },
   long:    { label: "長期", icon: "🏛", desc: "1年以上の保有想定" },
+  ultra:   { label: "超長期", icon: "🗻", desc: "10年以上 — 値動きではなく財務体質の耐久性 (週1更新)" },
 };
+
+/** 🗻 超長期の5因子 (合計100) */
+interface UltraGrades { finance: number; quality: number; growth: number; payout: number; price: number }
+const ULTRA_FACTORS: { key: keyof UltraGrades; label: string; max: number }[] = [
+  { key: "finance", label: "財務", max: 30 },
+  { key: "quality", label: "収益", max: 25 },
+  { key: "growth",  label: "成長", max: 15 },
+  { key: "payout",  label: "還元", max: 15 },
+  { key: "price",   label: "価格", max: 15 },
+];
 
 interface Entry {
   ticker: string;
@@ -25,6 +37,11 @@ interface Entry {
   mid: number;
   long: number;
   overall: number;
+  /** 🗻 超長期 (10年以上) — 関門落ちは null。週1更新の別 cron がマージされる */
+  ultra?: number | null;
+  ultraGrades?: UltraGrades | null;
+  ultraFailed?: string[];
+  ultraNotes?: string[];
 }
 
 interface RankingsResponse {
@@ -36,8 +53,12 @@ interface RankingsResponse {
   elapsedMs?: number;
   entries?: Entry[];
   computedAt?: string;
+  ultraUpdatedAt?: string | null;
   error?: string;
 }
+
+/** 表示スコア: 超長期は null (関門落ち) がある */
+const scoreOf = (e: Entry, tf: Timeframe): number | null => (tf === "ultra" ? (e.ultra ?? null) : e[tf]);
 
 export default function RankingsPage() {
   const router = useRouter();
@@ -81,9 +102,10 @@ export default function RankingsPage() {
     const q = query.trim().toLowerCase();
     return data.entries
       .filter((e) => marketFilter === "all" || e.market === marketFilter)
-      .filter((e) => e[timeframe] >= scoreMin)
+      // 超長期は関門落ち (null) を除く。他の軸は従来どおり
+      .filter((e) => { const v = scoreOf(e, timeframe); return v != null && v >= scoreMin; })
       .filter((e) => !q || e.ticker.toLowerCase().includes(q) || e.name.toLowerCase().includes(q))
-      .sort((a, b) => b[timeframe] - a[timeframe]);
+      .sort((a, b) => (scoreOf(b, timeframe) ?? -1) - (scoreOf(a, timeframe) ?? -1));
   }, [data, timeframe, marketFilter, scoreMin, query]);
 
   const visible = filtered.slice(0, limit);
@@ -93,10 +115,12 @@ export default function RankingsPage() {
       {/* ヘッダー */}
       <div>
         <h1 className="text-[26px] font-bold text-[var(--color-text)] tracking-tight">
-          📊 時間軸別スコアランキング
+          📊 時間軸別スコアランキング{timeframe === "ultra" && <HelpTip id="ultra-ranking" />}
         </h1>
         <p className="text-xs text-[var(--color-text-secondary)] mt-1" style={MONO}>
-          日経225 + 米国主要銘柄を毎日スキャン。短期/中期/長期 の時間軸ごとにランキング。
+          {timeframe === "ultra"
+            ? `日経225 + S&P500 の財務体質を週1で採点。「10年持てる資格」の一覧で、値動きの予測ではありません${data?.ultraUpdatedAt ? ` (更新 ${data.ultraUpdatedAt.slice(0, 10)})` : ""}`
+            : "日経225 + 米国主要銘柄を毎日スキャン。短期/中期/長期 の時間軸ごとにランキング。"}
         </p>
       </div>
 
@@ -262,7 +286,7 @@ function RankRow({
   onClick: () => void;
   terrainScore: number | null;
 }) {
-  const displayScore = entry[timeframe];
+  const displayScore = scoreOf(entry, timeframe) ?? 0;
   const scoreColor =
     displayScore >= 75 ? "#22c55e"
     : displayScore >= 60 ? "#fbbf24"
@@ -322,9 +346,26 @@ function RankRow({
         <TerrainBadge score={terrainScore} size="xs" />
       </span>
       <div className="flex gap-1 shrink-0">
-        {tfBadge("短", entry.short, timeframe === "short")}
-        {tfBadge("中", entry.mid, timeframe === "mid")}
-        {tfBadge("長", entry.long, timeframe === "long")}
+        {timeframe === "ultra" && entry.ultraGrades ? (
+          ULTRA_FACTORS.map((f) => {
+            const v = entry.ultraGrades![f.key];
+            const ratio = v / f.max;
+            const color = ratio >= 0.8 ? "#22c55e" : ratio >= 0.5 ? "#fbbf24" : "#fb923c";
+            return (
+              <span key={f.key} className="text-[10px] px-1.5 py-0.5" title={`${f.label} ${v}/${f.max}`}
+                style={{ background: `${color}18`, color, border: "1px solid transparent", ...MONO }}>
+                {f.label}{v}
+              </span>
+            );
+          })
+        ) : (
+          <>
+            {tfBadge("短", entry.short, timeframe === "short")}
+            {tfBadge("中", entry.mid, timeframe === "mid")}
+            {tfBadge("長", entry.long, timeframe === "long")}
+            {entry.ultra != null && tfBadge("超", entry.ultra, false)}
+          </>
+        )}
       </div>
       <span
         className="text-sm font-black shrink-0 w-12 text-right"

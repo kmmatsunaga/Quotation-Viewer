@@ -34,7 +34,10 @@ export interface UltraEntry {
 export async function GET(req: NextRequest) {
   const dry = req.nextUrl.searchParams.get("dry") === "1";
   const authHeader = req.headers.get("authorization");
-  if (!dry && CRON_SECRET && authHeader !== `Bearer ${CRON_SECRET}`) {
+  // Vercel Cron (Bearer CRON_SECRET) か、手動実行 (x-api-key = MCP_API_KEY。daily-recommend と同じ流儀)
+  const apiKey = req.headers.get("x-api-key");
+  const byApiKey = Boolean(apiKey && process.env.MCP_API_KEY && apiKey === process.env.MCP_API_KEY);
+  if (!dry && !byApiKey && CRON_SECRET && authHeader !== `Bearer ${CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const origin = getCronOrigin(req);

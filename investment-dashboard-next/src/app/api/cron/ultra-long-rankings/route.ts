@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
           debtToEquity: f.debtToEquity, currentRatio: f.currentRatio, netCash: f.netCash,
           revenueGrowth: f.revenueGrowth, epsTrailing: f.epsTrailing,
           dividendYield: f.dividendYield, payoutRatio: f.payoutRatio,
-          young: fl?.young, crowded: fl?.crowded, sector: f.sector || null,
+          young: fl?.young, crowded: fl?.crowded, sector: [f.sector, f.industry].filter(Boolean).join(" / ") || null,
         });
         entries.push({ ticker: b.ticker, name: f.name || b.name, market: b.market, price: f.price || null, ultra: r.score, grades: r.grades, failedGates: r.failedGates, notes: r.notes });
       }

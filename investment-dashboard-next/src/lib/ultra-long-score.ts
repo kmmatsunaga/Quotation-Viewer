@@ -91,6 +91,14 @@ export function scoreUltraLong(f: UltraInput): UltraResult {
     finance = Math.min(finance, 15);
     notes.push("金融 — 財務指標は事業会社と比べられないため財務点を半分に");
   }
+  // 販売金融 (ローン・リース) を抱える自動車メーカーも同じ問題を持つ:
+  // トヨタの負債44兆円の大半はトヨタファイナンシャルの資金で、裏に債権がある。
+  // 「総現金−総負債」ではトヨタ 8/30 ・スズキ 30/30 と読めてしまう (2026-09-25 実測)。
+  // 負債が重いと出た自動車メーカーは財務点を中立の15に固定する。
+  if (f.sector && /auto/i.test(f.sector) && f.netCash != null && f.netCash < 0 && (f.debtToEquity ?? 0) > 100) {
+    finance = 15;
+    notes.push("販売金融の負債を含むため財務点は中立の15 (事業会社の借金とは性質が違う)");
+  }
 
   // 収益力 /25
   let quality = 0;

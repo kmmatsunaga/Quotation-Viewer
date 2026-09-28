@@ -103,7 +103,7 @@ function formatSdDate(d: Date = new Date()): string {
  *   URLパラメータに JSON文字列を直接埋め込む
  *   応答は ShiftJIS なので utf-8 に変換
  */
-async function tachibanaRequest<T = Record<string, unknown>>(
+export async function tachibanaRequest<T = Record<string, unknown>>(
   url: string,
   payload: Record<string, string>,
   sequence: number = 1
@@ -445,9 +445,12 @@ export interface JpStockMaster {
 
 /**
  * 全上場銘柄マスタを取得 (MASTER I/F)
- *  - 国内株式: CLMIssueMstKabu (約4000銘柄)
- *  - 指数: CLMIssueMstIndex
- *  - その他: CLMIssueMstOther
+ *
+ * v4r10 (2026-08-29) で一括取得 CLMMfdsGetMasterData(sTargetCLMID) が廃止され、
+ * 個別情報ごとの問合 I/F に変わった。株式マスタは CLMStkGetIssueMstKabu
+ * (引数なし・MASTER URL) で、応答は aCLMStkIssueMstKabu (約4,450件、全列)。
+ * ⚠ sTargetColumn 等の余計な引数を付けると「引数エラー」になり、しかも
+ *   セッションが切断される (2026-09-28 実測)。
  */
 export async function getAllJpStocks(
   session: TachibanaSession
@@ -455,17 +458,13 @@ export async function getAllJpStocks(
   session.sequence.value++;
   const res = await tachibanaRequest<Record<string, unknown>>(
     session.urlMaster,
-    {
-      sCLMID: "CLMMfdsGetMasterData",
-      sTargetCLMID: "CLMIssueMstKabu",
-      sTargetColumn: "sIssueCode,sIssueName",
-    },
+    { sCLMID: "CLMStkGetIssueMstKabu" },
     session.sequence.value
   );
 
   if (res.p_err) throw new Error(`getAllJpStocks failed: ${res.p_err}`);
 
-  const arr = (res.CLMIssueMstKabu ?? []) as Array<Record<string, string>>;
+  const arr = (res.aCLMStkIssueMstKabu ?? []) as Array<Record<string, string>>;
   return arr
     .filter((r) => r.sIssueCode && r.sIssueName)
     .map((r) => ({ ticker: r.sIssueCode, name: r.sIssueName }));
@@ -697,9 +696,56 @@ function decodeShiftJisBase64(b64: string): string {
 }
 
 /**
- * ニュースヘッダー一覧取得
- *  銘柄コード絞り込み・期間絞り込み可。最大100件。
- *  注意: MASTER I/F を使う (urlMaster)
+ * ニュース取得 — v4r10 (2026-08-29) で I/F が変わった:
+ *   旧: CLMMfdsGetNewsHead (見出し、期間・銘柄・件数で絞れる) + CLMMfdsGetNewsBody (本文)
+ *   新: CLMMfdsGetNews + p_DT=YYYYMMDD (その日の全ニュース、見出し p_HDL と本文 p_TX を同梱)
+ *       銘柄・件数の引数は無視される (2026-09-28 実測)。絞り込みはこちらで行う。
+ *   ⚠ 引数エラーを1回出すとセッションが切断されるので、余計な引数を送らない。
+ * 1日=1リクエスト。同じ日を短時間に何度も引かないよう10分のメモリキャッシュを持つ。
+ */
+const NEWS_DAY_CACHE = new Map<string, { at: number; items: TachibanaNewsBody[] }>();
+const NEWS_CACHE_TTL_MS = 10 * 60 * 1000;
+const NEWS_MAX_DAYS = 14;
+
+function jstYmd(d: Date): string {
+  const j = new Date(d.getTime() + 9 * 3600 * 1000);
+  return `${j.getUTCFullYear()}${String(j.getUTCMonth() + 1).padStart(2, "0")}${String(j.getUTCDate()).padStart(2, "0")}`;
+}
+function ymdMinusDays(ymd: string, n: number): string {
+  const d = new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8))));
+  d.setUTCDate(d.getUTCDate() - n);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+async function fetchNewsDay(session: TachibanaSession, ymd: string): Promise<TachibanaNewsBody[]> {
+  const c = NEWS_DAY_CACHE.get(ymd);
+  if (c && Date.now() - c.at < NEWS_CACHE_TTL_MS) return c.items;
+  session.sequence.value++;
+  const res = await tachibanaRequest<Record<string, unknown>>(
+    session.urlMaster,
+    { sCLMID: "CLMMfdsGetNews", p_DT: ymd },
+    session.sequence.value
+  );
+  if (res.p_err) throw new Error(`getNews(${ymd}) failed: ${res.p_err}`);
+  const arr = (res.aCLMMfdsNews ?? []) as Array<Record<string, string>>;
+  const items: TachibanaNewsBody[] = arr.map((n) => ({
+    id: n.p_ID,
+    date: ymd,
+    time: n.p_TM,
+    categories: (n.p_CGL ?? "").split("|").filter(Boolean),
+    genres: (n.p_GNL ?? "").split("|").filter(Boolean),
+    relatedTickers: (n.p_ISL ?? "").split("|").filter(Boolean),
+    headline: decodeShiftJisBase64(n.p_HDL ?? ""),
+    body: decodeShiftJisBase64(n.p_TX ?? ""),
+  }));
+  items.sort((a, b) => b.time.localeCompare(a.time));
+  NEWS_DAY_CACHE.set(ymd, { at: Date.now(), items });
+  return items;
+}
+
+/**
+ * ニュースヘッダー一覧取得 (互換API)
+ *  dateFrom〜dateTo (YYYYMMDD、既定は今日) を1日ずつ取り、銘柄で絞って新しい順に返す。最大14日。
  */
 export async function getNewsHeaders(
   session: TachibanaSession,
@@ -708,75 +754,35 @@ export async function getNewsHeaders(
     dateFrom?: string;        // YYYYMMDD
     dateTo?: string;          // YYYYMMDD
     offset?: number;
-    limit?: number;           // 最大100
+    limit?: number;
   } = {}
 ): Promise<{ total: number; items: TachibanaNewsHeader[] }> {
-  session.sequence.value++;
-  const res = await tachibanaRequest<Record<string, unknown>>(
-    session.urlMaster,
-    {
-      sCLMID: "CLMMfdsGetNewsHead",
-      p_IS: options.issueCode ?? "",
-      p_DT_FROM: options.dateFrom ?? "",
-      p_DT_TO: options.dateTo ?? "",
-      p_REC_OFST: String(options.offset ?? 0),
-      p_REC_LIMT: String(options.limit ?? 30),
-    },
-    session.sequence.value
-  );
+  const to = options.dateTo && /^\d{8}$/.test(options.dateTo) ? options.dateTo : jstYmd(new Date());
+  const from = options.dateFrom && /^\d{8}$/.test(options.dateFrom) ? options.dateFrom : to;
+  const days: string[] = [];
+  for (let d = to, i = 0; d >= from && i < NEWS_MAX_DAYS; d = ymdMinusDays(d, 1), i++) days.push(d);
 
-  // 注意: このAPIには sResultCode が無い場合がある (圧縮形式の挙動)
-  // 異常時は p_err が入る
-  if (res.p_err) {
-    throw new Error(`getNewsHeaders failed: ${res.p_err}`);
-  }
+  const all: TachibanaNewsBody[] = [];
+  for (const ymd of days) all.push(...(await fetchNewsDay(session, ymd)));
 
-  const list = (res.aCLMMfdsNewsHead ?? []) as Array<Record<string, string>>;
-  const items: TachibanaNewsHeader[] = list.map((n) => ({
-    id: n.p_ID,
-    date: n.p_DT,
-    time: n.p_TM,
-    categories: (n.p_CGL ?? "").split("|").filter(Boolean),
-    genres: (n.p_GNL ?? "").split("|").filter(Boolean),
-    relatedTickers: (n.p_ISL ?? "").split("|").filter(Boolean),
-    headline: decodeShiftJisBase64(n.p_HDL ?? ""),
-  }));
-
-  return {
-    total: Number(res.p_REC_MAX ?? items.length),
-    items,
-  };
+  const filtered = options.issueCode
+    ? all.filter((n) => n.relatedTickers.includes(options.issueCode!))
+    : all;
+  filtered.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const offset = options.offset ?? 0;
+  const limit = options.limit ?? 30;
+  return { total: filtered.length, items: filtered.slice(offset, offset + limit) };
 }
 
 /**
- * ニュース本文取得 (1件)
+ * ニュース本文取得 (1件)。p_ID の先頭8桁が日付 (例 20260926050100_QFH5892) なので、その日を引いて探す。
  */
 export async function getNewsBody(
   session: TachibanaSession,
   newsId: string
 ): Promise<TachibanaNewsBody | null> {
-  session.sequence.value++;
-  const res = await tachibanaRequest<Record<string, unknown>>(
-    session.urlMaster,
-    { sCLMID: "CLMMfdsGetNewsBody", p_ID: newsId },
-    session.sequence.value
-  );
-
-  if (res.p_err) {
-    throw new Error(`getNewsBody failed: ${res.p_err}`);
-  }
-
-  const arr = res.aCLMMfdsNewsBody as Array<Record<string, string>> | undefined;
-  if (!arr || arr.length === 0) return null;
-  const n = arr[0];
-  return {
-    id: n.p_ID,
-    date: n.p_DT,
-    time: n.p_TM,
-    categories: (n.p_CGL ?? "").split("|").filter(Boolean),
-    genres: (n.p_GNL ?? "").split("|").filter(Boolean),
-    relatedTickers: (n.p_ISL ?? "").split("|").filter(Boolean),
-    headline: decodeShiftJisBase64(n.p_HDL ?? ""),
-    body: decodeShiftJisBase64(n.p_TX ?? ""),
-  };
+  const ymd = newsId.slice(0, 8);
+  if (!/^\d{8}$/.test(ymd)) return null;
+  const items = await fetchNewsDay(session, ymd);
+  return items.find((n) => n.id === newsId) ?? null;
 }

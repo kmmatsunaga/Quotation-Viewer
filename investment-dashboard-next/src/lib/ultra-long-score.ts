@@ -55,6 +55,15 @@ export interface UltraResult {
   notes: string[];                 // 加点/減点の根拠 (短文)
 }
 
+/**
+ * v2 (2026-09-28): 最終スコア = いまの体力 (5因子100点を半分に圧縮) 50 + 時間の証拠 50
+ * いまの体力だけだと「無借金で稼いでいる若い会社」が「30年減配なしで3つの危機をくぐった会社」に
+ * 勝ってしまう。10年預けるなら後者の情報のほうが重い、というユーザーの方針。
+ */
+export function combineUltra(current: number, evidenceTotal: number): number {
+  return Math.round(current * 0.5 + evidenceTotal);
+}
+
 const MIN_CAP: Record<UltraInput["market"], number> = { JP: 1e11, US: 1e9 };
 
 export function scoreUltraLong(f: UltraInput): UltraResult {

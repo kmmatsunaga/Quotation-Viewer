@@ -25,8 +25,11 @@ export interface UltraEntry {
   name: string;
   market: "JP" | "US";
   price: number | null;
-  ultra: number | null;
-  grades: UltraResult["grades"];
+  ultra: number | null;            // v2: 体力50 + 時間の証拠50 の合成
+  grades: UltraResult["grades"];   // いまの体力の5因子 (合計100)
+  body?: number;                   // いまの体力の合計 (100点満点)
+  evidence?: { age: number; dividends: number; crisis: number; compound: number };  // 時間の証拠 (合計50)
+  facts?: unknown;                 // 上場年数・連続配当・最大DD 等の生の事実
   failedGates: string[];
   notes: string[];
 }
@@ -91,6 +94,25 @@ export async function GET(req: NextRequest) {
     } catch { errors += batch.length; }
     // Yahoo への礼儀 (fundamentals は1銘柄1リクエスト)
     await new Promise((r) => setTimeout(r, 600));
+  }
+
+  // ── v2: 時間の証拠 (10年の週足 + 配当・分割イベント) を関門通過銘柄だけ取り、体力50+証拠50 に合成 ──
+  const { fetchHistoryFacts, scoreEvidence } = await import("@/lib/ultra-long-history");
+  const { combineUltra } = await import("@/lib/ultra-long-score");
+  const targets = entries.filter((e) => e.ultra != null);
+  const CONC = 6;
+  for (let i = 0; i < targets.length; i += CONC) {
+    if (Date.now() - startedAt > 270_000) { console.warn(`[ultra-long] history time budget exceeded at i=${i}`); break; }
+    await Promise.all(targets.slice(i, i + CONC).map(async (e) => {
+      const facts = await fetchHistoryFacts(e.market === "JP" ? `${e.ticker}.T` : e.ticker);
+      const ev = scoreEvidence(facts);
+      const body = e.ultra as number;                 // v1 の5因子 (いまの体力、100点満点)
+      e.body = body;
+      e.evidence = ev.grades;
+      e.facts = ev.facts;
+      e.ultra = combineUltra(body, ev.total);
+      e.notes = [...e.notes.slice(0, 2), ...ev.notes.slice(0, 3)];
+    }));
   }
 
   const qualified = entries.filter((e) => e.ultra != null).length;

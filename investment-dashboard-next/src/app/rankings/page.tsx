@@ -15,17 +15,21 @@ const TF_LABELS: Record<Timeframe, { label: string; icon: string; desc: string }
   short:   { label: "短期", icon: "🔥", desc: "1〜4週で動きそう" },
   mid:     { label: "中期", icon: "📈", desc: "1〜6か月で勝負" },
   long:    { label: "長期", icon: "🏛", desc: "1年以上の保有想定" },
-  ultra:   { label: "超長期", icon: "🗻", desc: "10年以上 — 値動きではなく財務体質の耐久性 (週1更新)" },
+  ultra:   { label: "超長期", icon: "🗻", desc: "10年以上 — いまの体力50 + 時間の証拠50 (上場年数・配当史・危機耐久・複利)。週1更新" },
 };
 
-/** 🗻 超長期の5因子 (合計100) */
+/** 🗻 超長期 v2: いまの体力 (5因子/100 を半分に) + 時間の証拠 (4項目/50) */
 interface UltraGrades { finance: number; quality: number; growth: number; payout: number; price: number }
-const ULTRA_FACTORS: { key: keyof UltraGrades; label: string; max: number }[] = [
-  { key: "finance", label: "財務", max: 30 },
-  { key: "quality", label: "収益", max: 25 },
-  { key: "growth",  label: "成長", max: 15 },
-  { key: "payout",  label: "還元", max: 15 },
-  { key: "price",   label: "価格", max: 15 },
+interface UltraEvidence { age: number; dividends: number; crisis: number; compound: number }
+interface UltraFacts {
+  yearsOfData: number; ageYears: number | null; divYearsConsecutive: number; divCuts: number; divCagrPct: number | null;
+  maxDrawdownPct: number | null; distFromHighPct: number | null; covid2020DDPct: number | null; cagr10Pct: number | null;
+}
+const EVIDENCE_FACTORS: { key: keyof UltraEvidence; label: string; max: number; hint: (f: UltraFacts | null) => string }[] = [
+  { key: "age",       label: "上場", max: 10, hint: (f) => (f?.ageYears != null ? `上場${Math.floor(f.ageYears)}年` : "上場年数不明") },
+  { key: "dividends", label: "配当", max: 15, hint: (f) => (f ? `${f.divYearsConsecutive}年連続・減配${f.divCuts}回${f.divCagrPct != null ? `・成長${f.divCagrPct >= 0 ? "+" : ""}${f.divCagrPct.toFixed(0)}%/年` : ""}` : "") },
+  { key: "crisis",    label: "耐久", max: 15, hint: (f) => (f ? `10年最大下落${f.maxDrawdownPct ?? "?"}%・高値から${f.distFromHighPct ?? "?"}%${f.covid2020DDPct != null ? `・2020/3 ${f.covid2020DDPct}%` : ""}` : "") },
+  { key: "compound",  label: "複利", max: 10, hint: (f) => (f?.cagr10Pct != null ? `配当込み年率${f.cagr10Pct >= 0 ? "+" : ""}${f.cagr10Pct}% (${f.yearsOfData}年)` : "10年履歴なし") },
 ];
 
 interface Entry {
@@ -40,6 +44,9 @@ interface Entry {
   /** 🗻 超長期 (10年以上) — 関門落ちは null。週1更新の別 cron がマージされる */
   ultra?: number | null;
   ultraGrades?: UltraGrades | null;
+  ultraBody?: number | null;
+  ultraEvidence?: UltraEvidence | null;
+  ultraFacts?: UltraFacts | null;
   ultraFailed?: string[];
   ultraNotes?: string[];
 }
@@ -347,17 +354,32 @@ function RankRow({
       </span>
       <div className="flex gap-1 shrink-0">
         {timeframe === "ultra" && entry.ultraGrades ? (
-          ULTRA_FACTORS.map((f) => {
-            const v = entry.ultraGrades![f.key];
-            const ratio = v / f.max;
-            const color = ratio >= 0.8 ? "#22c55e" : ratio >= 0.5 ? "#fbbf24" : "#fb923c";
-            return (
-              <span key={f.key} className="text-[10px] px-1.5 py-0.5" title={`${f.label} ${v}/${f.max}`}
-                style={{ background: `${color}18`, color, border: "1px solid transparent", ...MONO }}>
-                {f.label}{v}
-              </span>
-            );
-          })
+          <>
+            {(() => {
+              const body = entry.ultraBody ?? Object.values(entry.ultraGrades).reduce((a, b) => a + b, 0);
+              const color = body >= 80 ? "#22c55e" : body >= 60 ? "#fbbf24" : "#fb923c";
+              const g = entry.ultraGrades;
+              return (
+                <span className="text-[10px] px-1.5 py-0.5" title={`いまの体力 ${body}/100 (財務${g.finance} 収益${g.quality} 成長${g.growth} 還元${g.payout} 価格${g.price})`}
+                  style={{ background: `${color}18`, color, border: "1px solid transparent", ...MONO }}>
+                  体力{body}
+                </span>
+              );
+            })()}
+            {entry.ultraEvidence
+              ? EVIDENCE_FACTORS.map((f) => {
+                  const v = entry.ultraEvidence![f.key];
+                  const ratio = v / f.max;
+                  const color = ratio >= 0.8 ? "#22c55e" : ratio >= 0.5 ? "#fbbf24" : "#fb923c";
+                  return (
+                    <span key={f.key} className="text-[10px] px-1.5 py-0.5" title={`${f.label} ${v}/${f.max} — ${f.hint(entry.ultraFacts ?? null)}`}
+                      style={{ background: `${color}18`, color, border: "1px solid transparent", ...MONO }}>
+                      {f.label}{v}
+                    </span>
+                  );
+                })
+              : <span className="text-[10px] text-[var(--color-text-secondary)]" style={MONO}>時間の証拠: 未計算</span>}
+          </>
         ) : (
           <>
             {tfBadge("短", entry.short, timeframe === "short")}

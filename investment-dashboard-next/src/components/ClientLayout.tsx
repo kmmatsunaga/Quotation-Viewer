@@ -27,6 +27,7 @@ const navItems = [
   // 🎮 アリーナ — 模擬売買の対戦場
   { href: "/arena", label: "⚔ Cavka Arena (模擬対戦)", shortLabel: "⚔Arena", icon: "chart", group: "🎮アリーナ" },
   // 🔬 研究所 — 夜と週末の分析
+  { href: "/lab", label: "🧪 研究ボード (いま測っていること)", shortLabel: "🧪", icon: "chart", group: "🔬研究所" },
   { href: "/analysis", label: "銘柄分析", shortLabel: "分析", icon: "search", group: "🔬研究所" },
   { href: "/margin-heat", label: "🔥 需給の温度計 (信用残)", shortLabel: "🔥需給", icon: "fire", group: "🔬研究所" },
   { href: "/range-loops", label: "📦 箱往復 (値動きの地図)", shortLabel: "📦箱", icon: "grid", group: "🔬研究所" },

@@ -717,7 +717,7 @@ function ymdMinusDays(ymd: string, n: number): string {
   return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
-async function fetchNewsDay(session: TachibanaSession, ymd: string): Promise<TachibanaNewsBody[]> {
+async function fetchNewsDay(session: TachibanaSession, ymd: string, retried = false): Promise<TachibanaNewsBody[]> {
   const c = NEWS_DAY_CACHE.get(ymd);
   if (c && Date.now() - c.at < NEWS_CACHE_TTL_MS) return c.items;
   session.sequence.value++;
@@ -726,7 +726,17 @@ async function fetchNewsDay(session: TachibanaSession, ymd: string): Promise<Tac
     { sCLMID: "CLMMfdsGetNews", p_DT: ymd },
     session.sequence.value
   );
-  if (res.p_err) throw new Error(`getNews(${ymd}) failed: ${res.p_err}`);
+  if (res.p_err) {
+    // 立花はアカウントにつき1セッション。ウォールームの15秒ポーリング等が別インスタンスで
+    // ログインすると、こちらのセッションが「切断しました」で無効になる (2026-09-28 本番で実測:
+    // 14日分の逐次取得の途中で切られた)。1回だけログインし直して続行する。
+    if (!retried && /セッション/.test(String(res.p_err))) {
+      const fresh = await tachibanaLogin();
+      Object.assign(session, fresh);
+      return fetchNewsDay(session, ymd, true);
+    }
+    throw new Error(`getNews(${ymd}) failed: ${res.p_err}`);
+  }
   const arr = (res.aCLMMfdsNews ?? []) as Array<Record<string, string>>;
   const items: TachibanaNewsBody[] = arr.map((n) => ({
     id: n.p_ID,

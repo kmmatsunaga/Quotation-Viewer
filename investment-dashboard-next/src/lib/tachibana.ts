@@ -41,10 +41,15 @@ function uncompress<T = Record<string, unknown>>(raw: unknown): T {
 }
 
 const ENV = process.env.TACHIBANA_ENV ?? "demo";
+// ⚠ 立花 e支店 API はバージョンが定期的に切り替わり、旧版は約1ヶ月の並行期間の後に廃止される。
+//   v4r9 は 2026-09-27 に廃止され、ウォールームの板取得が全滅した (404 → 500)。
+//   新版が出たら TACHIBANA_API_VERSION 環境変数で差し替えられるようにしておく (既定は現行 v4r10)。
+//   告知: https://www.e-shiten.jp/api/20260728.html
+const API_VERSION = process.env.TACHIBANA_API_VERSION ?? "v4r10";
 const BASE_URL =
   ENV === "prod"
-    ? "https://kabuka.e-shiten.jp/e_api_v4r9"
-    : "https://demo-kabuka.e-shiten.jp/e_api_v4r9";
+    ? `https://kabuka.e-shiten.jp/e_api_${API_VERSION}`
+    : `https://demo-kabuka.e-shiten.jp/e_api_${API_VERSION}`;
 
 const AUTH_ID = process.env.TACHIBANA_AUTH_ID ?? "";
 const PRIVATE_KEY_RAW = process.env.TACHIBANA_PRIVATE_KEY ?? "";

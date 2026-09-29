@@ -193,6 +193,10 @@
     {
       "path": "/api/cron/ultra-long-rankings",
       "schedule": "0 0 * * 0"
+    },
+    {
+      "path": "/api/cron/split-schedule",
+      "schedule": "40 8 * * 1-5"
     }
   ]
 }

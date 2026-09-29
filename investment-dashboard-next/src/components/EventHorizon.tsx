@@ -15,7 +15,8 @@ interface Reaction { name: string; samples: number; meanAbsMovePct: number; maxU
 interface Playbook { checkBefore: string[]; ifHot: string; ifCool: string; unknowable: string[] }
 interface MacroItem { date: string; releaseDate: string; name: string; daysAhead: number; reaction: Reaction | null; playbook: Playbook | null }
 interface EarningsItem { ticker: string; name: string; date: string; daysAhead: number; held: boolean }
-interface Horizon { generatedAt: string; windowDays: number; macro: MacroItem[]; earnings: EarningsItem[]; note: string }
+interface SplitItem { ticker: string; name: string; kind: "split" | "reverse"; label: string; exDate: string; lastCumDate: string | null; daysAhead: number; held: boolean; watched: boolean; pdf: string }
+interface Horizon { generatedAt: string; windowDays: number; macro: MacroItem[]; earnings: EarningsItem[]; splits?: SplitItem[]; note: string }
 
 export default function EventHorizon({ tickers = [], heldTickers = [] }: { tickers?: string[]; heldTickers?: string[] }) {
   const [h, setH] = useState<Horizon | null>(null);
@@ -34,10 +35,12 @@ export default function EventHorizon({ tickers = [], heldTickers = [] }: { ticke
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  if (!h || (h.macro.length === 0 && h.earnings.length === 0)) return null;
+  const splits = h?.splits ?? [];
+  if (!h || (h.macro.length === 0 && h.earnings.length === 0 && splits.length === 0)) return null;
 
   const next = h.macro[0];
   const soonEarnings = h.earnings.filter((e) => e.daysAhead <= 7);
+  const watchedSplits = splits.filter((s) => s.watched);
 
   return (
     <div
@@ -65,6 +68,11 @@ export default function EventHorizon({ tickers = [], heldTickers = [] }: { ticke
         {soonEarnings.length > 0 && (
           <span className="text-[11px]" style={{ color: "#facc15" }}>
             🗓 7日以内の決算 {soonEarnings.length}件
+          </span>
+        )}
+        {watchedSplits.length > 0 && (
+          <span className="text-[11px]" style={{ color: "#fbbf24" }} title="保有・お気に入りの銘柄に分割/併合の落ち日が来ます。その日の株価は新しい株数ベースになります">
+            🪓 保有/監視の分割 {watchedSplits.length}件 (次 {watchedSplits[0].exDate})
           </span>
         )}
         <span className="text-[9px] text-[var(--color-text-secondary)] ml-auto">{open ? "▼" : "▶"}</span>
@@ -135,6 +143,24 @@ export default function EventHorizon({ tickers = [], heldTickers = [] }: { ticke
                   <span className="ml-1 text-[10px] text-[var(--color-text-secondary)]">{e.ticker}</span>
                   <span className="ml-1.5 text-[var(--color-text-secondary)]">あと{e.daysAhead}日</span>
                   {e.held && <span className="ml-1.5" style={{ color: "#facc15" }}>保有中</span>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {splits.length > 0 && (
+            <div>
+              <div className="text-[10px] text-[var(--color-text-secondary)] mb-1" style={MONO}>🪓 分割・併合の落ち日 (今後{h.windowDays}日・市場全体)</div>
+              {splits.map((s) => (
+                <div key={`${s.ticker}-${s.exDate}`} className="text-[11px]" style={{ opacity: s.watched ? 1 : 0.6 }}>
+                  <span className="tabular-nums text-[var(--color-text-secondary)]" style={MONO}>{s.exDate}</span>
+                  <span className="ml-2">{s.name}</span>
+                  <span className="ml-1 text-[10px] text-[var(--color-text-secondary)]">{s.ticker}</span>
+                  <span className="ml-1.5 font-semibold" style={{ color: s.kind === "reverse" ? "#60a5fa" : "#fbbf24" }}>{s.kind === "reverse" ? "併合" : "分割"} {s.label}</span>
+                  <span className="ml-1.5 text-[var(--color-text-secondary)]">あと{s.daysAhead}日{s.lastCumDate ? ` (権利付最終 ${s.lastCumDate.slice(5)})` : ""}</span>
+                  {s.held && <span className="ml-1.5" style={{ color: "#facc15" }}>保有中</span>}
+                  {!s.held && s.watched && <span className="ml-1.5 text-[10px]" style={{ color: "#fbbf24" }}>監視中</span>}
+                  <a href={s.pdf} target="_blank" rel="noreferrer" className="ml-1.5 text-[10px] underline opacity-70" onClick={(e) => e.stopPropagation()}>開示</a>
                 </div>
               ))}
             </div>

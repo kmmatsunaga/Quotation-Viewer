@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   WATCHED_RELEASES, PLAYBOOKS, computeReaction, daysBetween, toJstImpactDate, looksLikeCalendarEvent,
   CENTRAL_BANK_MEETINGS_2026, CENTRAL_BANK_PLAYBOOKS, CENTRAL_BANK_RELEASE_ID, CENTRAL_BANK_VERIFIED_AT,
-  type EventHorizon, type MacroEvent, type ReactionStats, type EarningsEvent, type EventPlaybook,
+  type EventHorizon, type MacroEvent, type ReactionStats, type EarningsEvent, type EventPlaybook, type SplitEvent,
 } from "@/lib/event-horizon";
 import { getCronOrigin } from "@/lib/cron-origin";
+import { getAdminDb } from "@/lib/firebase-admin";
+import type { SplitSchedule } from "@/lib/split-schedule";
 
 /**
  * GET /api/events/horizon?days=14&tickers=7203,9432
@@ -145,15 +147,37 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
+    // ── 🪓 株式分割・併合の予定 (cron/split-schedule が TDnet から積んだもの) ──
+    // 市場全体の予定を載せる (月に数〜十数件)。保有/監視の銘柄は watched/held で目立たせる。
+    const splits: SplitEvent[] = [];
+    try {
+      const snap = await getAdminDb().collection("meta").doc("split_schedule").get();
+      const items = Object.values((snap.data()?.items ?? {}) as Record<string, SplitSchedule>);
+      const watchSet = new Set(tickersParam);
+      for (const s of items) {
+        if (!s.exDate || !s.parsedOk) continue;
+        if (s.exDate < today || s.exDate > until) continue;
+        splits.push({
+          ticker: s.ticker, name: s.name, kind: s.kind, label: s.label, ratio: s.ratio,
+          exDate: s.exDate, lastCumDate: s.lastCumDate, recordDate: s.recordDate,
+          daysAhead: daysBetween(today, s.exDate),
+          held: heldSet.has(s.ticker), watched: watchSet.has(s.ticker) || heldSet.has(s.ticker), pdf: s.pdf,
+        });
+      }
+      splits.sort((a, b) => a.exDate.localeCompare(b.exDate) || Number(b.watched) - Number(a.watched));
+    } catch {}
+
     const horizon: EventHorizon = {
       generatedAt: new Date().toISOString(),
       windowDays,
       macro,
       earnings,
+      splits,
       note: (key
         ? "米指標の日程は FRED の公式リリースカレンダーから取得しています。反応幅は過去の実測で、今後の予測ではありません。"
         : "FRED_API_KEY が未設定のため、米指標の日程を取得できません。")
-        + ` FOMC・日銀会合の日程は公式ページで ${CENTRAL_BANK_VERIFIED_AT} に検証した2026年の静的リストです。`,
+        + ` FOMC・日銀会合の日程は公式ページで ${CENTRAL_BANK_VERIFIED_AT} に検証した2026年の静的リストです。`
+        + " 分割・併合の予定は TDnet の開示 PDF から基準日を読み、落ち日 = 基準日の前営業日で計算しています。",
     };
     return NextResponse.json({ ok: true, horizon });
   } catch (e) {

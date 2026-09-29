@@ -47,11 +47,28 @@ export interface EventPlaybook {
   unknowable: string[];
 }
 
+/** 🪓 株式分割・併合の予定 (TDnet 開示から。meta/split_schedule) */
+export interface SplitEvent {
+  ticker: string;
+  name: string;
+  kind: "split" | "reverse";
+  label: string;           // "1→2"
+  ratio: number;
+  exDate: string;          // 落ち日 (この日から株価が新株数ベース)
+  lastCumDate: string | null;
+  recordDate: string | null;
+  daysAhead: number;       // 落ち日まで
+  held: boolean;
+  watched: boolean;        // tickers 引数 (保有+お気に入り) に含まれる
+  pdf: string;
+}
+
 export interface EventHorizon {
   generatedAt: string;
   windowDays: number;
   macro: (MacroEvent & { reaction: ReactionStats | null; playbook: EventPlaybook | null })[];
   earnings: EarningsEvent[];
+  splits: SplitEvent[];
   note: string;
 }
 

@@ -90,24 +90,27 @@ export function parseSplitText(raw: string): Pick<SplitSchedule, "kind" | "ratio
   const e = t.match(new RegExp(`効力発生日[（(）)予定 ]*[：:]? ?${DATE}`));
   if (e) effectiveDate = ymd(e[1], e[2], e[3]);
 
-  // 比率: 「1 株に付き 2 株」「1 株につき 2 株」「1 株を 2 株に」「1 株当たり 0.5 株」
+  // 比率: 「1 株につき、3 株の割合をもって分割」「1 株を 2 株に」「406,580 株を 1 株に併合」
+  // 文単位で「分割/併合」を含む文だけを見る (買付価格や所有割合の「株」を拾わないため)。
+  // 数字はカンマ入り (406,580) を許す。
+  const NUM = "(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)";
+  const num = (s: string) => Number(s.replace(/,/g, ""));
   let ratio: number | null = null;
-  const r1 = t.match(/(\d+(?:\.\d+)?) ?株 ?(?:に付き|につき|当たり|あたり|に対し|に対して) ?(\d+(?:\.\d+)?) ?株/);
-  const r2 = t.match(/(\d+(?:\.\d+)?) ?株 ?を ?(\d+(?:\.\d+)?) ?株 ?に/);
-  const r = r1 ?? r2;
-  if (r) {
-    const a = Number(r[1]), b = Number(r[2]);
-    if (a > 0 && b > 0 && a !== b) ratio = b / a;
+  const sentences = t.split(/[。]/).filter((s) => /分割|併合/.test(s) && /株/.test(s));
+  const R1 = new RegExp(`${NUM} ?株 ?(?:に付き|につき|当たり|あたり|に対し|に対して)[、, ]*${NUM} ?株`);
+  const R2 = new RegExp(`${NUM} ?株 ?を[、, ]*${NUM} ?株 ?に`);
+  for (const s of sentences) {
+    const r = s.match(R1) ?? s.match(R2);
+    if (!r) continue;
+    const a = num(r[1]), b = num(r[2]);
+    if (a > 0 && b > 0 && a !== b) { ratio = b / a; break; }
   }
   const isReverse = /株式併合/.test(t) && !/株式分割/.test(t.slice(0, 400));
-  if (ratio === null && isReverse) {
-    // 併合は「10 株を 1 株に併合」の形が多い (r2 で拾えるが、拾えなかった場合の保険)
-    const r3 = t.match(/(\d+) ?株 ?(?:につき|に付き|を) ?(\d+) ?株 ?(?:の割合で|に) ?併合/);
-    if (r3) ratio = Number(r3[2]) / Number(r3[1]);
-  }
   const kind: "split" | "reverse" = ratio !== null ? (ratio < 1 ? "reverse" : "split") : isReverse ? "reverse" : "split";
+  // 「406,580株を1株に併合」= TOB 後のスクイーズアウト (上場廃止)。投資家の日程としては扱わない
+  const squeezeOut = ratio !== null && ratio < 1 / 50;
   const label = ratio === null ? "?" : ratio >= 1 ? `1→${Number(ratio.toFixed(3))}` : `${Number((1 / ratio).toFixed(3))}→1`;
-  return { kind, ratio: ratio ?? 0, label, recordDate, effectiveDate, parsedOk: ratio !== null && recordDate !== null };
+  return { kind, ratio: ratio ?? 0, label, recordDate, effectiveDate, parsedOk: ratio !== null && recordDate !== null && !squeezeOut };
 }
 
 export interface TdnetRow { time: string; ticker: string; name: string; title: string; pdf: string }

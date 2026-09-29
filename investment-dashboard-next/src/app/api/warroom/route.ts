@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { tachibanaLogin, tachibanaLogout, getMarketQuotes } from "@/lib/tachibana";
 import { getAdminAuth } from "@/lib/firebase-admin";
 import { assess, fetchAvgVolume } from "@/lib/warroom-assess";
+import { adjustQuotesForSplits } from "@/lib/corporate-actions";
 
 const ALLOWED_EMAILS = ["make.some.noise6984@gmail.com"];
 
@@ -49,7 +50,9 @@ export async function GET(req: NextRequest) {
       Promise.all(tickers.map((t) => fetchAvgVolume(t))),
     ]);
     const avgVolMap = new Map(tickers.map((t, i) => [t, avgVols[i]]));
-    const entries = quotes.map((q) => assess(q, avgVolMap.get(q.ticker) ?? null));
+    // 🪓 分割日は立花の前日終値が分割前のまま → Yahoo で確かめて分割後ベースに直す (2026-09-29 キオクシア)
+    const splits = await adjustQuotesForSplits(quotes);
+    const entries = quotes.map((q) => assess(q, avgVolMap.get(q.ticker) ?? null, splits.get(q.ticker) ?? null));
     return NextResponse.json({
       ok: true,
       entries,

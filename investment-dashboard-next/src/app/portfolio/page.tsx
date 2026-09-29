@@ -21,6 +21,10 @@ import {
   deleteOtherAsset,
   calcCommission,
   getTrades,
+  updateTrade,
+  getSplitLedger,
+  addSplitToLedger,
+  type SplitLedgerItem,
   type Holding,
   type HoldingLayer,
   type AccountBalance,
@@ -535,6 +539,72 @@ export default function PortfolioPage() {
     }
   }, [user, loading, autoSynced, syncMail]);
 
+  // ── 🪓 分割の未反映チェック (2026-09-29 キオクシア 3:1 で判明) ──
+  // 約定メールには分割が来ない → 保有が分割前の株数・単価のまま残る。
+  // Yahoo の分割イベントと台帳 (settings/splits) を突き合わせ、未反映があればバナーで知らせる。
+  type PendingSplit = { ticker: string; name: string; date: string; ratio: number; label: string };
+  const [pendingSplits, setPendingSplits] = useState<PendingSplit[]>([]);
+  const [applyingSplit, setApplyingSplit] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user || holdings.length === 0) { setPendingSplits([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const tickers = [...new Set(holdings.map((h) => h.ticker))];
+        const [res, ledger] = await Promise.all([
+          fetch(`/api/stocks/splits?tickers=${encodeURIComponent(tickers.join(","))}&days=400`).then((r) => r.json()),
+          getSplitLedger(user.uid),
+        ]);
+        if (cancelled || !res?.ok) return;
+        const known = new Set(ledger.map((s: SplitLedgerItem) => `${s.ticker}|${s.date}`));
+        const pend: PendingSplit[] = [];
+        for (const s of (res.splits ?? []) as { ticker: string; date: string; ratio: number; label: string }[]) {
+          if (known.has(`${s.ticker}|${s.date}`)) continue;
+          // 落ち日より前に買ったロットが1つも無ければ、その分割は関係ない
+          const lots = holdings.filter((h) => h.ticker === s.ticker);
+          const affected = lots.some((h) => !h.purchaseDate || h.purchaseDate < s.date);
+          if (!affected) continue;
+          pend.push({ ...s, name: lots[0]?.name ?? s.ticker });
+        }
+        setPendingSplits(pend);
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [user, holdings]);
+
+  /** 分割を保有・建玉に反映して台帳に記録 (株数×倍率・単価÷倍率。損益は変わらない) */
+  const applySplit = useCallback(async (s: PendingSplit, ignore = false) => {
+    if (!user) return;
+    setApplyingSplit(`${s.ticker}|${s.date}`);
+    try {
+      if (!ignore) {
+        for (const h of holdings.filter((x) => x.ticker === s.ticker && (!x.purchaseDate || x.purchaseDate < s.date))) {
+          await updateHolding(user.uid, h.id!, {
+            shares: Math.round(h.shares * s.ratio),
+            avgCost: Math.round((h.avgCost / s.ratio) * 100) / 100,
+          });
+        }
+        const trades = await getTrades(user.uid);
+        for (const t of trades.filter((x) => x.ticker === s.ticker && x.status === "open" && x.entryAt.slice(0, 10) < s.date)) {
+          await updateTrade(user.uid, t.id!, {
+            qty: Math.round(t.qty * s.ratio),
+            entryPrice: Math.round((t.entryPrice / s.ratio) * 100) / 100,
+          });
+        }
+      }
+      await addSplitToLedger(user.uid, {
+        ticker: s.ticker, date: s.date, ratio: s.ratio, label: s.label,
+        appliedAt: new Date().toISOString(), ...(ignore ? { ignored: true } : {}),
+      });
+      setSyncMsg(ignore ? `🪓 ${s.name} ${s.label} 分割は反映しない設定にしました` : `🪓 ${s.name} ${s.label} 分割を反映しました (株数×${s.ratio}・単価÷${s.ratio})`);
+      setPendingSplits((prev) => prev.filter((p) => !(p.ticker === s.ticker && p.date === s.date)));
+      await loadData();
+    } finally {
+      setApplyingSplit(null);
+    }
+  }, [user, holdings, loadData]);
+
   // holdingsが変わったら価格取得 + パターン検出
   useEffect(() => {
     if (holdings.length > 0) {
@@ -1012,6 +1082,19 @@ export default function PortfolioPage() {
           {syncMsg}
         </div>
       )}
+
+      {/* 🪓 分割の未反映 (該当時だけ) */}
+      {pendingSplits.map((s) => (
+        <div key={`${s.ticker}|${s.date}`} className="text-xs px-3 py-2 flex items-center gap-3 flex-wrap" style={{ border: "1px solid rgba(251,191,36,0.5)", background: "rgba(251,191,36,0.08)", color: "var(--color-text)", ...MONO }}>
+          <span>🪓 <b>{s.name}</b> ({s.ticker}) の <b>{s.label} 分割</b> ({s.date}) が保有に未反映です。株数×{s.ratio}・平均単価÷{s.ratio} に直します (損益は変わりません)<HelpTip id="split" /></span>
+          <button onClick={() => applySplit(s)} disabled={applyingSplit !== null} className="px-2.5 py-1 text-[11px] font-bold disabled:opacity-50" style={{ border: "1px solid #fbbf24", color: "#fbbf24" }}>
+            {applyingSplit === `${s.ticker}|${s.date}` ? "反映中…" : "反映する"}
+          </button>
+          <button onClick={() => applySplit(s, true)} disabled={applyingSplit !== null} className="px-2 py-1 text-[10px] opacity-70 disabled:opacity-40" style={{ border: "1px solid var(--color-border)", color: "var(--color-text-secondary)" }} title="すでに手で直してある場合など">
+            反映しない
+          </button>
+        </div>
+      ))}
 
       {/* === 統合サマリーカード === */}
       <div

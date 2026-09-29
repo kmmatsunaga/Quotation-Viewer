@@ -13,10 +13,11 @@ import {
   getTrades, addTrade, updateTrade, computeTradePnl,
   getHoldings, addHolding, updateHolding, deleteHolding,
   getTransactions, addTransaction, getAccountBalance, setAccountBalance,
-  getCashSyncStartAt, setCashSyncStartAt,
+  getCashSyncStartAt, setCashSyncStartAt, getSplitLedger,
 } from "./firestore";
 import { pairFillsIntoTrades, computeMailHoldings, type MailHolding } from "./trade-pairing";
 import { accountKind, type RakutenFill } from "./rakuten-mail";
+import { applySplitsToFills } from "./corporate-actions";
 
 export interface RakutenSyncResult {
   ok: boolean;
@@ -52,6 +53,18 @@ export async function syncRakutenMail(user: User, sinceDays = 120): Promise<Raku
     fills = data.fills ?? [];
   } catch (e) {
     return fail(`同期エラー: ${(e as Error).message}`);
+  }
+
+  // ── 0. 🪓 分割の適用 ──
+  // 反映済みの分割 (資産ページで「反映」した台帳) より前の約定は 数量×ratio・単価÷ratio で読む。
+  // これをしないと、分割後に同期するたび保有が分割前の株数に戻ってしまう (2026-09-29 キオクシア)。
+  // 現金の記録 (3.) は約定時の金額そのものなので、生の fills を使う。
+  const rawFills = fills;
+  try {
+    const ledger = (await getSplitLedger(user.uid)).filter((s) => !s.ignored);
+    fills = applySplitsToFills(fills, ledger);
+  } catch (e) {
+    console.error("[rakuten-sync] 分割台帳の読込に失敗 (分割は未適用のまま続行):", e);
   }
 
   // ── 1. トレードジャーナル ──
@@ -135,7 +148,7 @@ export async function syncRakutenMail(user: User, sinceDays = 120): Promise<Raku
       startAt = new Date().toISOString();
       await setCashSyncStartAt(user.uid, startAt);
     }
-    const targets = fills.filter((f) => f.executedAt > startAt!);
+    const targets = rawFills.filter((f) => f.executedAt > startAt!);
     if (targets.length > 0) {
       const existingTx = await getTransactions(user.uid);
       const usedKeys = new Set(existingTx.map((t) => t.sourceKey).filter(Boolean) as string[]);

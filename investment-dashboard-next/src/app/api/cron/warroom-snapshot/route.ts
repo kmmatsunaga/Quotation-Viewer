@@ -3,6 +3,7 @@ import { BigQuery } from "@google-cloud/bigquery";
 import { tachibanaLogin, tachibanaLogout, getMarketQuotes } from "@/lib/tachibana";
 import { resolveUidByEmail, collectUserTickers } from "@/lib/firebase-admin";
 import { assess, fetchAvgVolume } from "@/lib/warroom-assess";
+import { adjustQuotesForSplits } from "@/lib/corporate-actions";
 import { getCronOrigin } from "@/lib/cron-origin";
 
 /**
@@ -99,7 +100,9 @@ export async function GET(req: NextRequest) {
         Promise.all(tickers.map((t) => fetchAvgVolume(t))),
       ]);
       const avgVolMap = new Map(tickers.map((t, i) => [t, avgVols[i]]));
-      quotes = q.map((quote) => assess(quote, avgVolMap.get(quote.ticker) ?? null));
+      // 🪓 分割日の前日終値を直す (直さないと gap −66% のような偽の記録が BQ に残る。2026-09-29 キオクシア)
+      const splits = await adjustQuotesForSplits(q);
+      quotes = q.map((quote) => assess(quote, avgVolMap.get(quote.ticker) ?? null, splits.get(quote.ticker) ?? null));
     } finally {
       if (session) await tachibanaLogout(session).catch(() => {});
     }

@@ -43,6 +43,8 @@ export interface WarroomEntry {
   stance: "bull" | "bear" | "neutral" | "contested";
   score: number;               // -100 〜 +100
   signals: IntradaySignal[];
+  /** 🪓 分割・併合の落ち日 (前日終値・前日比は分割後ベースに直してある)。該当時だけ */
+  split?: { date: string; label: string; ratio: number };
 }
 
 /** 平常出来高 (20日平均) を Yahoo から取得。Next の fetch cache で 6時間キャッシュ */
@@ -125,8 +127,14 @@ function candleSignal(q: TachibanaMarketQuote, avgVolume: number | null): Intrad
   return { id: "candle", label: "日足形状", direction: dir, detail: `${label}${volNote}`, weight };
 }
 
-export function assess(q: TachibanaMarketQuote, avgVolume: number | null = null): WarroomEntry {
+export function assess(
+  q: TachibanaMarketQuote,
+  avgVolume: number | null = null,
+  split: { date: string; label: string; ratio: number } | null = null,
+): WarroomEntry {
   const signals: IntradaySignal[] = [];
+  // 分割日は平常出来高 (Yahoo は分割前の株数ベースで20日平均) が比較できない → 出来高裏付けは使わない
+  if (split) avgVolume = null;
 
   const bidTotal = q.bids.reduce((s, l) => s + (l.quantity ?? 0), 0) || null;
   const askTotal = q.asks.reduce((s, l) => s + (l.quantity ?? 0), 0) || null;
@@ -220,5 +228,6 @@ export function assess(q: TachibanaMarketQuote, avgVolume: number | null = null)
     stance,
     score,
     signals,
+    ...(split ? { split } : {}),
   };
 }

@@ -97,6 +97,8 @@ interface Entry {
   stance: "bull" | "bear" | "neutral" | "contested";
   score: number;
   signals: IntradaySignal[];
+  /** 🪓 今日が分割・併合の落ち日 (前日比は分割後ベースに直してある) */
+  split?: { date: string; label: string; ratio: number };
 }
 
 /* 色言語 (日本式に統一):
@@ -548,6 +550,17 @@ export default function WarroomPage() {
       }
       if (newEntries.length === 0) { setError(lastError ?? "取得失敗"); return; }
 
+      // ── 🪓 分割日: 建玉が分割前の建値・数量なら分割後ベースに直す (1回だけ) ──
+      // 建値/現在値 が倍率の7割以上 = まだ直していない、と判定 (2026-09-29 キオクシア 3:1)
+      for (const e of newEntries) {
+        const p = positions[e.ticker];
+        if (!e.split || !p || e.price === null || e.price <= 0) continue;
+        if (p.entryPrice / e.price < e.split.ratio * 0.7) continue;
+        savePosition({ ...p, qty: Math.round(p.qty * e.split.ratio), entryPrice: Math.round((p.entryPrice / e.split.ratio) * 100) / 100,
+          stopLoss: p.stopLoss !== null ? Math.round((p.stopLoss / e.split.ratio) * 100) / 100 : null,
+          takeProfit: p.takeProfit !== null ? Math.round((p.takeProfit / e.split.ratio) * 100) / 100 : null });
+      }
+
       // ── アラート判定 (前回 poll との差分) ──
       if (alertsOn) {
         for (const e of newEntries) {
@@ -924,6 +937,15 @@ function BattleCard({
           {e.changePct !== null ? `${e.changePct > 0 ? "+" : ""}${e.changePct.toFixed(2)}%` : ""}
         </span>
         <span className="text-[10px] text-[var(--color-text-secondary)]">{e.priceTime ?? ""}</span>
+        {e.split && (
+          <span
+            className="text-[9px] px-1 py-0.5 font-bold"
+            title={`今日は ${e.split.label} の分割 (併合) 日。前日終値・前日比は分割後の値に直してあります。分割前の株価と比べて急落と読まないこと`}
+            style={{ background: "rgba(251,191,36,0.15)", color: "#fbbf24", border: "1px solid rgba(251,191,36,0.45)", borderRadius: 2 }}
+          >
+            🪓{e.split.label}分割日<HelpTip id="split" />
+          </span>
+        )}
       </div>
 
       {/* 当日1分足ミニチャート (形を見る用) */}

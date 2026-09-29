@@ -252,6 +252,34 @@ export async function setSetting(uid: string, key: string, value: string) {
 }
 
 // ============================================================
+// 🪓 分割台帳 (users/{uid}/settings/splits) — 保有・ジャーナルに反映済みの分割・併合
+// ============================================================
+/**
+ * 2026-09-29 キオクシア 3:1 分割で判明: 約定メールには分割が来ないので、
+ * 保有 (株数・平均単価) と建玉が分割前のまま残り、評価額が 1/3 に見える。
+ * 反映した分割はここに記録し、メール同期は落ち日より前の約定を 数量×ratio・単価÷ratio で読む。
+ */
+export interface SplitLedgerItem {
+  ticker: string;
+  date: string;      // 落ち日 YYYY-MM-DD
+  ratio: number;     // 新株数/旧株数
+  label: string;     // "3:1"
+  appliedAt: string; // ISO
+  ignored?: boolean; // ユーザーが「反映しない」を選んだ (手で直した等)
+}
+
+export async function getSplitLedger(uid: string): Promise<SplitLedgerItem[]> {
+  const snap = await getDoc(doc(db, "users", uid, "settings", "splits"));
+  return snap.exists() ? (((snap.data().items as SplitLedgerItem[]) ?? [])) : [];
+}
+
+export async function addSplitToLedger(uid: string, item: SplitLedgerItem) {
+  const items = (await getSplitLedger(uid)).filter((x) => !(x.ticker === item.ticker && x.date === item.date));
+  items.push(item);
+  return setDoc(doc(db, "users", uid, "settings", "splits"), { items, updatedAt: serverTimestamp() });
+}
+
+// ============================================================
 // Account Balance（口座残高・預り金）
 // ============================================================
 export interface AccountBalance {

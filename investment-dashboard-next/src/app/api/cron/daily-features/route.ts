@@ -44,15 +44,65 @@ function jstToday(): string {
   return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, "0")}-${String(jst.getUTCDate()).padStart(2, "0")}`;
 }
 
-async function fetchBars(symbol: string) {
+/** 🪓 当日の分割・併合 (Yahoo events.splits)。ticker → 新株数/旧株数 */
+const splitsToday = new Map<string, number>();
+
+async function fetchBars(symbol: string, targetDate?: string) {
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=6mo&interval=1d`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=6mo&interval=1d&events=splits`;
     const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store" });
     if (!res.ok) return [];
-    return yahooChartToBars(await res.json());
+    const json = await res.json();
+    if (targetDate) {
+      const ev = (json?.chart?.result?.[0]?.events?.splits ?? {}) as Record<string, { date: number; numerator: number; denominator: number }>;
+      for (const s of Object.values(ev)) {
+        const d = new Date(s.date * 1000 + 9 * 3600 * 1000);
+        const ds = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+        if (ds === targetDate && s.numerator && s.denominator) splitsToday.set(symbol.replace(/\.T$/, ""), s.numerator / s.denominator);
+      }
+    }
+    return yahooChartToBars(json);
   } catch {
     return [];
   }
+}
+
+/**
+ * 🪓 分割日の過去行を分割後ベースに揃える (2026-09-29 キオクシア 3:1 で判明)。
+ * daily_features の close は投入時点の生値で、Yahoo のように遡って調整されない。
+ * 放置すると、隣接行の close から OHLC を復元するパターン判定 (pattern_daily) に −67% の偽の崖が残る。
+ * 二重適用の防止: BQ の前日 close ÷ Yahoo の (調整済み) 前日 close が倍率と一致するときだけ直す。
+ */
+async function repairSplitHistory(bq: BigQuery, targetDate: string, barsByTicker: Map<string, { date: string; close: number }[]>) {
+  const repaired: { ticker: string; ratio: number; rows: number }[] = [];
+  for (const [ticker, ratio] of splitsToday) {
+    const bars = barsByTicker.get(ticker);
+    const idx = bars?.findIndex((b) => b.date === targetDate) ?? -1;
+    if (!bars || idx < 1) continue;
+    const prevBar = bars[idx - 1];
+    try {
+      const [rows] = await bq.query({
+        location: "asia-northeast1",
+        query: `SELECT close FROM \`${BQ_PROJECT}.${BQ_DATASET}.${TABLE}\` WHERE ticker = @t AND date = @d LIMIT 1`,
+        params: { t: ticker, d: prevBar.date },
+      });
+      const stored = Number((rows[0] as { close?: number } | undefined)?.close ?? 0);
+      if (!stored || !prevBar.close) continue;
+      const observed = stored / prevBar.close;
+      if (Math.abs(observed / ratio - 1) > 0.1) continue; // 既に調整済み (or 別要因) → 触らない
+      const [job] = await bq.createQueryJob({
+        location: "asia-northeast1",
+        query: `UPDATE \`${BQ_PROJECT}.${BQ_DATASET}.${TABLE}\` SET close = ROUND(close / @r, 2) WHERE ticker = @t AND date < @d`,
+        params: { r: ratio, t: ticker, d: targetDate },
+      });
+      await job.getQueryResults();
+      const n = Number(job.metadata?.statistics?.query?.numDmlAffectedRows ?? 0);
+      repaired.push({ ticker, ratio, rows: n });
+    } catch (e) {
+      console.error(`[daily-features] 分割の過去行修正に失敗 ${ticker}:`, e);
+    }
+  }
+  return repaired;
 }
 
 export async function GET(req: NextRequest) {
@@ -104,13 +154,16 @@ export async function GET(req: NextRequest) {
   const rows: DailyFeatureRow[] = [];
   let fetched = 0;
   const CONCURRENCY = 14;
+  splitsToday.clear();
+  const barsByTicker = new Map<string, { date: string; close: number }[]>(); // 分割修正用 (分割銘柄だけ保持)
   for (let i = 0; i < tickers.length; i += CONCURRENCY) {
     const batch = tickers.slice(i, i + CONCURRENCY);
     const results = await Promise.all(
       batch.map(async (t) => {
-        const bars = await fetchBars(`${t}.T`);
+        const bars = await fetchBars(`${t}.T`, targetDate);
         fetched++;
         if (bars.length === 0) return [];
+        if (splitsToday.has(t)) barsByTicker.set(t, bars.map((b) => ({ date: b.date, close: b.close })));
         // 対象日のバーが末尾に来るよう切り詰め (再計算対応)
         const idx = bars.findIndex((b) => b.date === targetDate);
         if (idx === -1) return [];
@@ -128,9 +181,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, date: targetDate, skipped: "対象日の行ゼロ", fetched });
   }
 
+  let splitRepairs: { ticker: string; ratio: number; rows: number }[] = [];
   if (!dry) {
     // 当日パーティションへ WRITE_TRUNCATE (冪等)
     const bq = getBq();
+    // 🪓 分割銘柄の過去行を分割後ベースへ (当日行の投入前に。当日行は Yahoo 調整済みなのでそのまま正しい)
+    if (splitsToday.size > 0) splitRepairs = await repairSplitHistory(bq, targetDate, barsByTicker);
     const partition = targetDate.replace(/-/g, "");
     const ndjson = dayRows.map((r) => JSON.stringify(r)).join("\n");
     await new Promise<void>((resolve, reject) => {
@@ -193,6 +249,8 @@ export async function GET(req: NextRequest) {
     rows: dayRows.length,
     fetched,
     dry,
+    splits: Array.from(splitsToday, ([ticker, ratio]) => ({ ticker, ratio })),
+    splitRepairs,
     elapsedMs: Date.now() - startedAt,
   });
 }

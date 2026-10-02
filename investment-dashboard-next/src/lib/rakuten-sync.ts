@@ -150,7 +150,10 @@ export async function syncRakutenMail(user: User, sinceDays = 120): Promise<Raku
     }
     const targets = rawFills.filter((f) => f.executedAt > startAt!);
     if (targets.length > 0) {
-      const existingTx = await getTransactions(user.uid);
+      // ⚠ 2026-10-02 修正: getTransactions は既定で直近100件しか返さない。取引記録が100件を超えた
+      // 9/29 から、それより古い約定のキーが「未記録」に見え、同期のたびに重複作成 → 預り金が水増しされていた。
+      // 重複排除は必ず全件で行う。
+      const existingTx = await getTransactions(user.uid, Number.MAX_SAFE_INTEGER);
       const usedKeys = new Set(existingTx.map((t) => t.sourceKey).filter(Boolean) as string[]);
       let delta = 0;
       for (const f of targets) {

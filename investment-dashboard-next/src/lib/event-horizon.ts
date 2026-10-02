@@ -10,6 +10,8 @@
  * 確率は出さない — 出せるだけの根拠がないため。
  */
 
+import { nextBusinessDay } from "./jpx-calendar";
+
 export interface MacroEvent {
   date: string;          // JST基準の影響日 (米国発表は翌営業日に効くため+1日する)
   releaseDate: string;   // 現地の発表日
@@ -276,9 +278,11 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((new Date(to + "T00:00:00Z").getTime() - new Date(from + "T00:00:00Z").getTime()) / 86400000);
 }
 
-/** 米国発表日 → 日本で効く日 (翌日) */
+/**
+ * 米国発表日 → 東京で効く日 = 発表日より後の最初の東証営業日。
+ * 2026-10-02 修正: 以前は「翌暦日」で、金曜発表の雇用統計が土曜 (10/3) と表示されていた。
+ * 実測の反応 (computeReaction) は元から「次の営業日」で測っているので、表示と計測が一致した。
+ */
 export function toJstImpactDate(releaseDate: string): string {
-  const d = new Date(releaseDate + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+  return nextBusinessDay(releaseDate, 1);
 }

@@ -109,11 +109,26 @@ async function yfSnapshot(symbol: string): Promise<{ last: number | null; change
     const closes: (number | null)[] = r?.indicators?.quote?.[0]?.close ?? [];
     const pts = ts.map((t, i) => ({ t, c: closes[i] })).filter((p) => typeof p.c === "number" && isFinite(p.c as number)) as { t: number; c: number }[];
     if (pts.length === 0) return { last: null, changePct: null, date: null };
-    const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+    // 日付は取引所のタイムゾーンで数える (米国の指数を JST で数えると日付がずれる)
+    const off = Number(r?.meta?.gmtoffset ?? 9 * 3600);
+    const dayOf = (sec: number) => new Date((sec + off) * 1000).toISOString().slice(0, 10);
+    const lastBar = pts[pts.length - 1], prevBar = pts[pts.length - 2];
+    // 2026-10-02 修正: Yahoo の日足は確定が遅れることがあり、朝7:30の時点で ^N225 の
+    // 前日の足がまだ無い日があった (ブリーフィングが2日続けて「日経が1日遅れ」と指摘)。
+    // meta の最新値 (regularMarketPrice/Time) が最後の足より新しい日付なら、そちらを最新として使う。
+    const mp = Number(r?.meta?.regularMarketPrice);
+    const mt = Number(r?.meta?.regularMarketTime);
+    if (isFinite(mp) && mp > 0 && isFinite(mt) && dayOf(mt) > dayOf(lastBar.t)) {
+      return {
+        last: Math.round(mp * 100) / 100,
+        changePct: Math.round(((mp / lastBar.c) - 1) * 10000) / 100,
+        date: dayOf(mt),
+      };
+    }
     return {
-      last: Math.round(last.c * 100) / 100,
-      changePct: prev ? Math.round(((last.c / prev.c) - 1) * 10000) / 100 : null,
-      date: new Date(last.t * 1000 + 9 * 3600 * 1000).toISOString().slice(0, 10),
+      last: Math.round(lastBar.c * 100) / 100,
+      changePct: prevBar ? Math.round(((lastBar.c / prevBar.c) - 1) * 10000) / 100 : null,
+      date: dayOf(lastBar.t),
     };
   } catch {
     return { last: null, changePct: null, date: null };

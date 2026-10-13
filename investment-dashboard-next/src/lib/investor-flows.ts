@@ -154,6 +154,72 @@ export function parseInvestorXls(buf: Buffer | Uint8Array, sourceFile: string): 
   return out;
 }
 
+/**
+ * 2026年9月〜の新形式 (stock_1_w_YYYYMMDD_YYYYMMDD.xlsx) のパーサー。
+ *
+ * 2026-10-13 判明: JPX が9月第3週から公表形式を変え、旧 stock_val_1_*.xls が出なくなった
+ * (cron は旧ファイル名しか探さず、8/21 以降のデータが入っていなかった)。
+ *
+ * 新形式 (実物で確認):
+ *  - シート1枚・1ファイル1週。週はファイル名から取る (2日しかない祝日週もある)
+ *  - 行: 市場ごとに 株数 / 金額 の2行。市場は 東証プライム / スタンダード / グロース / 二市場
+ *  - 列: 区分ごとに 売・買・差引・合計 の4列。単位は千円
+ *  - 旧形式より細かい: 自己と個人は 現金/信用 に、海外投資家は 法人/個人 に分かれている
+ *  - 旧形式の合計系 (自己計・委託計・総計・法人計・個人・海外投資家) は列を足して作る。
+ *    旧ファイル (9月第2週) で 法人計 = 投信+事業法人+その他法人+金融機関、
+ *    委託計 = 法人+個人+海外投資家+証券会社 が一致することを確認済み
+ */
+const NEW_COLS: [number, string][] = [
+  [3, "proprietary_cash"], [7, "proprietary_margin"],
+  [11, "individuals_cash"], [15, "individuals_margin"],
+  [19, "foreigners_institutions"], [23, "foreigners_individuals"],
+  [27, "securities_cos"],
+  [31, "investment_trusts"], [35, "business_cos"], [39, "other_cos"],
+  [43, "insurance"], [47, "city_regional_banks"], [51, "trust_banks"], [55, "other_financials"],
+];
+const NEW_SECTIONS: [RegExp, string][] = [
+  [/プライム|Prime/, "prime"], [/スタンダード|Standard/, "standard"],
+  [/グロース|Growth/, "growth"], [/二市場|Tokyo\s*&\s*Nagoya/, "tokyo_nagoya"],
+];
+
+export function parseInvestorXlsxWeekly(buf: Buffer | Uint8Array, sourceFile: string): FlowRow[] {
+  const m = sourceFile.match(/(\d{4})(\d{2})(\d{2})_(\d{4})(\d{2})(\d{2})/);
+  if (!m) return [];
+  const weekStart = `${m[1]}-${m[2]}-${m[3]}`, weekEnd = `${m[4]}-${m[5]}-${m[6]}`;
+  const wb = XLSX.read(buf, { type: "buffer" });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true }) as unknown[][];
+  const num = (v: unknown): number | null => {
+    if (typeof v === "number" && isFinite(v)) return v;
+    const s = String(v ?? "").replace(/,/g, "").trim();
+    return /^-?\d+$/.test(s) ? Number(s) : null;
+  };
+  const out: FlowRow[] = [];
+  let section: string | null = null;
+  for (const r of rows) {
+    const label = String(r?.[1] ?? "");
+    if (label.trim()) section = NEW_SECTIONS.find(([re]) => re.test(label))?.[1] ?? null;
+    if (!section || !/金額|Value/.test(String(r?.[2] ?? ""))) continue;   // 株数の行は使わない
+    const v: Record<string, { s: number; p: number }> = {};
+    for (const [col, key] of NEW_COLS) {
+      const s = num(r[col]), p = num(r[col + 1]);
+      if (s == null || p == null) continue;
+      v[key] = { s, p };
+    }
+    if (!v.foreigners_institutions || !v.individuals_cash) continue;
+    const sum = (...keys: string[]) => keys.reduce((a, k) => ({ s: a.s + (v[k]?.s ?? 0), p: a.p + (v[k]?.p ?? 0) }), { s: 0, p: 0 });
+    v.proprietary = sum("proprietary_cash", "proprietary_margin");
+    v.individuals = sum("individuals_cash", "individuals_margin");
+    v.foreigners = sum("foreigners_institutions", "foreigners_individuals");
+    v.institutions = sum("investment_trusts", "business_cos", "other_cos", "insurance", "city_regional_banks", "trust_banks", "other_financials");
+    v.brokerage = { s: v.institutions.s + v.individuals.s + v.foreigners.s + v.securities_cos.s, p: v.institutions.p + v.individuals.p + v.foreigners.p + v.securities_cos.p };
+    v.total = { s: v.proprietary.s + v.brokerage.s, p: v.proprietary.p + v.brokerage.p };
+    for (const [category, { s, p }] of Object.entries(v)) {
+      out.push({ weekStart, weekEnd, section, category, sales: s * 1000, purchases: p * 1000, balance: (p - s) * 1000, sourceFile });
+    }
+  }
+  return out;
+}
+
 /** (weekEnd, section, category) で重複排除。後から来たファイルを優先 */
 export function dedupeFlows(rows: FlowRow[]): FlowRow[] {
   const map = new Map<string, FlowRow>();

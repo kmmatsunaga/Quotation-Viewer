@@ -118,8 +118,9 @@ export const OPS_CHECKS: OpsCheck[] = [
     impact: "パターンメニューの実測成績。止まると「意見」だけの図鑑に戻る",
   },
   {
-    key: "range_loops", label: "箱往復スクリーナー", producer: "scripts/mine-range-loops.mts (手動)",
-    kind: "bq", ref: "range_loops", dateCol: "asOf", cadence: "manual", maxLagDays: 30,
+    // 2026-10-13: 手動のまま 8/13 から2ヶ月放置 → cron 化 (毎週土曜)
+    key: "range_loops", label: "箱往復スクリーナー", producer: "cron/range-loops (土曜09:30)",
+    kind: "bq", ref: "range_loops", dateCol: "asOf", cadence: "weekly", maxLagDays: 10,
     impact: "値動きの地図 (売買シグナルではない)",
   },
 ];

@@ -270,6 +270,8 @@ export default function WarroomPage() {
   const [error, setError] = useState<string | null>(null);
   /** 立花につながらず Yahoo の予備で表示している時の注意書き (該当時だけ) */
   const [notice, setNotice] = useState<string | null>(null);
+  /** いま表示しているデータの出どころ。立花 = 板あり / Yahoo = 予備 (板なし) */
+  const [dataSource, setDataSource] = useState<"tachibana" | "yahoo" | null>(null);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [forceRun, setForceRun] = useState(false);   // 場外でも動かす
   const [alertsOn, setAlertsOn] = useState(false);
@@ -553,6 +555,7 @@ export default function WarroomPage() {
         newEntries.push(...(json.entries as Entry[]));
       }
       setNotice(fallbackNotice);
+      if (newEntries.length > 0) setDataSource(fallbackNotice ? "yahoo" : "tachibana");
       if (newEntries.length === 0) { setError(lastError ?? "取得失敗"); return; }
 
       // ── 🪓 分割日: 建玉が分割前の建値・数量なら分割後ベースに直す (1回だけ) ──
@@ -713,6 +716,19 @@ export default function WarroomPage() {
           <span className="text-xs" style={{ color: marketOpen ? "#ff3b6b" : "var(--color-text-secondary)" }}>
             {marketOpen ? "🟢 場中" : "⚪ 場外"}
           </span>
+          {dataSource && (
+            <span
+              className="text-[11px] px-2 py-0.5 font-bold"
+              title={dataSource === "tachibana"
+                ? "立花証券のAPIから取得中 (板・成行あり)"
+                : (notice ?? "立花証券のAPIに接続できないため、Yahoo の株価で表示中 (板・成行なし)")}
+              style={dataSource === "tachibana"
+                ? { border: "1px solid rgba(74,222,128,0.6)", color: "#4ade80", borderRadius: 3 }
+                : { border: "1px solid rgba(251,191,36,0.7)", color: "#fbbf24", background: "rgba(251,191,36,0.10)", borderRadius: 3 }}
+            >
+              {dataSource === "tachibana" ? "📡 立花 (板あり)" : "🟡 Yahoo (板なし)"}
+            </span>
+          )}
           {!marketOpen && (
             <button onClick={() => setForceRun(!forceRun)} className="px-2 py-1 text-[10px]" style={{ border: "1px solid var(--color-border)", color: forceRun ? "var(--color-accent)" : "var(--color-text-secondary)" }}>
               {forceRun ? "場外更新: ON" : "場外でも更新する"}
@@ -813,7 +829,6 @@ export default function WarroomPage() {
       </div>
 
       {error && <div className="p-2 border border-red-500/40 text-xs text-red-400" style={MONO}>⚠ {error}</div>}
-      {notice && !error && <div className="p-2 border text-xs" style={{ borderColor: "rgba(251,191,36,0.45)", color: "#fbbf24", ...MONO }}>⚠ {notice}</div>}
 
       {watchlist.length === 0 && (
         <div className="p-8 border text-center text-sm text-[var(--color-text-secondary)]" style={{ borderColor: "var(--color-border)", background: "var(--bg-card)", ...MONO }}>

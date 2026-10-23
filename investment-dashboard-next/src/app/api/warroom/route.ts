@@ -128,6 +128,7 @@ export async function GET(req: NextRequest) {
     const entries = quotes.map((q) => assess(q, avgVolMap.get(q.ticker) ?? null, splits.get(q.ticker) ?? null));
     return NextResponse.json({
       ok: true,
+      source: "tachibana",
       entries,
       computedAtIso: new Date().toISOString(),
       elapsedMs: Date.now() - startedAt,

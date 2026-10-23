@@ -268,6 +268,8 @@ export default function WarroomPage() {
   const [input, setInput] = useState("");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** 立花につながらず Yahoo の予備で表示している時の注意書き (該当時だけ) */
+  const [notice, setNotice] = useState<string | null>(null);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [forceRun, setForceRun] = useState(false);   // 場外でも動かす
   const [alertsOn, setAlertsOn] = useState(false);
@@ -539,6 +541,7 @@ export default function WarroomPage() {
       // 20件ずつ【逐次】取得して結合する (並列だと立花セッションを同時に複数張ることになる)。
       const newEntries: Entry[] = [];
       let lastError: string | null = null;
+      let fallbackNotice: string | null = null;
       for (let i = 0; i < watchlist.length; i += 20) {
         const chunk = watchlist.slice(i, i + 20);
         const res = await fetch(`/api/warroom?tickers=${chunk.join(",")}`, {
@@ -546,8 +549,10 @@ export default function WarroomPage() {
         });
         const json = await res.json();
         if (!json.ok) { lastError = json.error ?? "取得失敗"; continue; }
+        if (json.source === "yahoo") fallbackNotice = json.notice ?? "予備のデータ源で表示中";
         newEntries.push(...(json.entries as Entry[]));
       }
+      setNotice(fallbackNotice);
       if (newEntries.length === 0) { setError(lastError ?? "取得失敗"); return; }
 
       // ── 🪓 分割日: 建玉が分割前の建値・数量なら分割後ベースに直す (1回だけ) ──
@@ -808,6 +813,7 @@ export default function WarroomPage() {
       </div>
 
       {error && <div className="p-2 border border-red-500/40 text-xs text-red-400" style={MONO}>⚠ {error}</div>}
+      {notice && !error && <div className="p-2 border text-xs" style={{ borderColor: "rgba(251,191,36,0.45)", color: "#fbbf24", ...MONO }}>⚠ {notice}</div>}
 
       {watchlist.length === 0 && (
         <div className="p-8 border text-center text-sm text-[var(--color-text-secondary)]" style={{ borderColor: "var(--color-border)", background: "var(--bg-card)", ...MONO }}>

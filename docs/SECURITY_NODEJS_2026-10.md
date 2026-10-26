@@ -62,7 +62,9 @@ Node.js 公式 2026-10-21 のセキュリティ更新。10件 (High 4 / Medium 3
 | high | sharp, postcss, source-map-js, nanoid, form-data, ip-address | 依存経由 | 可 |
 | high | **xlsx (SheetJS)** | プロトタイプ汚染 | **修正版なし** (npm の xlsx は更新停止。JPX の投資部門別 xlsx を読む用途。入力は JPX のファイルのみなので実害は低いが、代替 (exceljs 等) か SheetJS 公式 CDN 版への切替を検討) |
 
-対応案: `npm audit fix` (破壊的変更なし分) → `npm run build` → 本番の主要 API を手動確認 → デプロイ。`next` のメジャー更新を伴う場合は別途。
+**2026-10-26 実施済み:** `npm audit fix` (破壊的変更なし分) → `npm run build` 成功 (102ページ) → 本番デプロイ → 主要 API (runtime / ops health / prices / events horizon / lab / warroom / news / rankings / splits) を手動確認、全て正常。
+結果: **critical 5 → 0、残り 14 件 (high 6 / moderate 8)**。next 15.5.15→15.5.28、next-auth beta.30→beta.32、firebase-admin 13.9→13.10、mailparser 3.9.14→3.12.4。
+残りは全てメジャー更新が必要: firebase (クライアント SDK) の次版、firebase-admin 14、next 16 (postcss 経由)、xlsx (修正版なし)。これらは機能への影響が大きいので、別途計画して実施する。
 
 ## 5. 各セッションへの依頼
 

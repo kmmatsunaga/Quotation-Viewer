@@ -1,0 +1,14 @@
+# gcloud run deploy --source がアップロードする範囲 (.gitignore は使わない)
+# .env.production (NEXT_PUBLIC_* のみ) はビルドに必要なので含める。秘密を含む .env.local は含めない
+.gcloudignore
+.git
+.vercel
+node_modules
+.next
+docs
+scripts
+*.log
+.env
+.env.local
+.env.*.local
+tsconfig.tsbuildinfo

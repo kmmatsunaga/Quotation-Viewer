@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Cloud Run (Docker) 用: 依存を同梱した最小の server.js を .next/standalone に出す (2026-11-13)。
+  // Vercel でも無害。
+  output: "standalone",
   async rewrites() {
     // Firebase 認証ハンドラを自分のドメインからプロキシ（iOS ITP対策）
     // これで認証Cookieが同一オリジン扱いになり、Safariで保持される

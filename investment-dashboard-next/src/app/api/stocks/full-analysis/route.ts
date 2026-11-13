@@ -15,9 +15,12 @@ import { NextRequest, NextResponse } from "next/server";
  */
 
 const API_KEY = process.env.MCP_API_KEY;
-const BASE_URL = process.env.VERCEL_URL
-  ? `https://${process.env.VERCEL_URL}`
-  : "http://localhost:3001";
+// Cloud Run では CRON_ORIGIN、Vercel では VERCEL_URL (2026-11-13)
+const BASE_URL = process.env.CRON_ORIGIN
+  ? process.env.CRON_ORIGIN.replace(/\/$/, "")
+  : process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : "http://localhost:3001";
 
 async function safeJson(url: string, headers: Record<string, string> = {}) {
   try {

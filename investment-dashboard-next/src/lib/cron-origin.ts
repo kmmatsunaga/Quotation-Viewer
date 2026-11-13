@@ -11,6 +11,9 @@ import type { NextRequest } from "next/server";
  * よって VERCEL_PROJECT_PRODUCTION_URL を最優先で使う。
  */
 export function getCronOrigin(req: NextRequest): string {
+  // Cloud Run など Vercel 以外では CRON_ORIGIN (例: https://cavka-xxxx.asia-northeast1.run.app) を明示できる (2026-11-13)
+  const explicit = process.env.CRON_ORIGIN;
+  if (explicit) return explicit.replace(/\/$/, "");
   const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   if (prodHost) return `https://${prodHost}`;
   const host = req.headers.get("host") ?? "localhost:3000";

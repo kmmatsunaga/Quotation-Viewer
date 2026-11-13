@@ -4,8 +4,16 @@ import { getFirestore } from "firebase/firestore";
 
 // authDomain は自分のドメインを使う（iOS ITP対策）
 // ブラウザは window.location.host を見るので、相対パス `/__/auth/*` でも動く
+//
+// ただし自分のドメインを authDomain にすると、Google の OAuth クライアントに
+// 「https://<そのホスト>/__/auth/handler」が戻り先として登録されている必要がある。
+// 2026-11-13 の Cloud Run 移行で未登録のまま開いたら redirect_uri_mismatch (エラー400) になった。
+// Google Cloud コンソールでしか登録できないので、登録済みのホスト (vercel.app) 以外では
+// Firebase 標準の authDomain (cavka-79d45.firebaseapp.com、戻り先は登録済み) を使う。
+// run.app のホストを登録したら ITP_SAFE_HOSTS に足せば、Vercel と同じ経路に戻る。
+const ITP_SAFE_HOSTS = [/\.vercel\.app$/, /^localhost(:\d+)?$/];
 const authDomain =
-  typeof window !== "undefined"
+  typeof window !== "undefined" && ITP_SAFE_HOSTS.some((re) => re.test(window.location.host))
     ? window.location.host
     : process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN;
 

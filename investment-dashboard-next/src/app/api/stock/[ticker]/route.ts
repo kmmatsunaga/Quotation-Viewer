@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { prevCloseFromChart } from "@/lib/yahoo-prev-close";
 
 const YF_HEADERS = {
   "User-Agent":
@@ -57,7 +58,8 @@ export async function GET(
 
     // 現在価格
     const price = meta.regularMarketPrice ?? 0;
-    const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
+    // chartPreviousClose は「range の直前の終値」なので range=6mo では半年前の値になる (yahoo-prev-close.ts)
+    const prevClose = prevCloseFromChart(meta, timestamps, quote.close) ?? price;
     const change = price - prevClose;
     const changePct = prevClose ? (change / prevClose) * 100 : 0;
 

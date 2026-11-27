@@ -3,6 +3,7 @@ import { getAdminDb } from "@/lib/firebase-admin";
 import { sendLineMessage } from "@/lib/line-notify";
 import { evaluateRules, type IfThenRule, type IfThenContext } from "@/lib/if-then";
 import { getCronOrigin } from "@/lib/cron-origin";
+import { prevCloseFromChart } from "@/lib/yahoo-prev-close";
 import {
   assessCrashRisk,
   buildCrashLineMessage,
@@ -54,10 +55,12 @@ async function fetchSoxChangePct(): Promise<number | null> {
     const res = await fetch(url, { headers: YF_HEADERS, next: { revalidate: 300 } });
     if (!res.ok) return null;
     const json = await res.json();
-    const meta = json.chart?.result?.[0]?.meta;
+    const result = json.chart?.result?.[0];
+    const meta = result?.meta;
     if (!meta) return null;
     const price = meta.regularMarketPrice;
-    const prev = meta.chartPreviousClose ?? meta.previousClose;
+    // range=5d なので chartPreviousClose は 5 日前の終値。前夜の騰落にはバーから前日終値を取る
+    const prev = prevCloseFromChart(meta, result.timestamp, result.indicators?.quote?.[0]?.close);
     if (!price || !prev) return null;
     return Math.round(((price - prev) / prev) * 1000) / 10;
   } catch {
@@ -94,7 +97,8 @@ async function fetchHoldingQuote(ticker: string, name: string): Promise<Omit<Hol
     const vols = rawVols.filter((v): v is number => v != null);
 
     const price = meta.regularMarketPrice ?? closes[closes.length - 1] ?? 0;
-    const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? closes[closes.length - 2] ?? price;
+    // range=1y なので chartPreviousClose は 1 年前の終値 (使うと当日騰落が −50% 等になる)
+    const prevClose = prevCloseFromChart(meta, result.timestamp, rawCloses) ?? closes[closes.length - 2] ?? price;
     if (!price || !prevClose) return null;
     const changePct = ((price - prevClose) / prevClose) * 100;
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, resolveUidByEmail, getUserLineCreds } from "@/lib/firebase-admin";
 import { sendLineMessage } from "@/lib/line-notify";
 import { evaluateRules, type IfThenRule, type IfThenContext } from "@/lib/if-then";
 import { getCronOrigin } from "@/lib/cron-origin";
@@ -146,6 +146,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  // ?dry=1: 判定だけして、Firestore への書き込みも LINE も行わない (動作確認用)
+  const dry = req.nextUrl.searchParams.get("dry") === "1";
   const origin = getCronOrigin(req);
   const db = getAdminDb();
   const emailsRaw = process.env.CAVKA_CRON_EMAILS ?? FALLBACK_EMAIL;
@@ -175,26 +177,28 @@ export async function GET(req: NextRequest) {
 
   for (const email of emails) {
     try {
-      const usersSnap = await db.collection("users").where("email", "==", email).get();
-      if (usersSnap.empty) {
+      // 2026-12-08 修正: users/{uid} 本体は空なので where("email") は常に 0 件、保有は holdings、
+      // LINE は settings 配下。旧実装は 3 つとも外していて、この cron は一度も最後まで走っていなかった。
+      const resolvedUid = await resolveUidByEmail(email);
+      if (!resolvedUid) {
         results.push({ email, ok: false, error: "user not found" });
         continue;
       }
 
-      for (const userDoc of usersSnap.docs) {
-        const uid = userDoc.id;
-        const userData = userDoc.data() as Record<string, unknown>;
-        const channelAccessToken = userData.lineChannelAccessToken as string | undefined;
-        const lineUserId = userData.lineUserId as string | undefined;
+      for (const uid of [resolvedUid]) {
+        const creds = await getUserLineCreds(uid);
+        const channelAccessToken = creds?.token;
+        const lineUserId = creds?.lineUserId;
 
         // 保有銘柄 (日本株のみ: yahoo日足で判定)
-        const pfSnap = await db.collection("users").doc(uid).collection("portfolio").get();
+        const pfSnap = await db.collection("users").doc(uid).collection("holdings").get();
         const rawHoldings = pfSnap.docs
           .map((d) => d.data() as Record<string, unknown>)
           .map((d) => ({
             ticker: String(d.ticker ?? ""),
             name: String(d.name ?? d.ticker ?? ""),
             shares: Number(d.shares ?? 0),
+            cost: Number(d.shares ?? 0) * Number(d.avgCost ?? 0),
           }))
           .filter((h) => /^\d{3,4}[A-Z]?$/.test(h.ticker) && h.shares > 0);
 
@@ -204,10 +208,10 @@ export async function GET(req: NextRequest) {
         }
 
         // ティッカー重複を集約 (同一銘柄の複数ロット)
-        const byTicker = new Map<string, { ticker: string; name: string; shares: number }>();
+        const byTicker = new Map<string, { ticker: string; name: string; shares: number; cost: number }>();
         for (const h of rawHoldings) {
           const ex = byTicker.get(h.ticker);
-          if (ex) ex.shares += h.shares;
+          if (ex) { ex.shares += h.shares; ex.cost += h.cost; }
           else byTicker.set(h.ticker, { ...h });
         }
 
@@ -246,6 +250,10 @@ export async function GET(req: NextRequest) {
         const assessment = assessCrashRisk(holdings, market, { strikes });
 
         // 更新されたストライク履歴を保存
+        if (dry) {
+          results.push({ email, uid, ok: true, dry: true, level: assessment.level, headline: assessment.headline, signals: assessment.signals.length, affected: assessment.affectedTickers, holdings: holdings.length, lineReady: Boolean(channelAccessToken && lineUserId) });
+          continue;
+        }
         await strikesRef.set({ strikes: assessment.strikesOut, updatedAt: new Date().toISOString() });
 
         // 現在の警報を Firestore に書き込む (トップページのバナーが購読)
@@ -308,7 +316,10 @@ export async function GET(req: NextRequest) {
 
             const positions: IfThenContext["positions"] = {};
             for (const q of quotes) {
-              positions[q.ticker] = { price: q.price, pnlPct: q.changePct ?? null, name: q.name };
+              // 含み損益は平均単価比 (旧実装は当日騰落率を入れていた)
+              const b = byTicker.get(q.ticker);
+              const avg = b && b.shares > 0 ? b.cost / b.shares : 0;
+              positions[q.ticker] = { price: q.price, pnlPct: avg > 0 ? ((q.price - avg) / avg) * 100 : null, name: q.name };
             }
             const ctx: IfThenContext = {
               nikkeiLevel: null,           // 水準はこの cron では未取得 (騰落率のみ)

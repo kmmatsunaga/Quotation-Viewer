@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { resolveUidByEmail, collectUserTickers } from "@/lib/firebase-admin";
 import { getCronOrigin } from "@/lib/cron-origin";
 
 /**
@@ -40,24 +40,12 @@ export async function GET(req: NextRequest) {
 
   const tickerSet = new Set<string>();
   try {
-    const db = getAdminDb();
     for (const email of emails) {
-      // users/{uid_or_email_hash}/portfolio etc. の取得は別実装に依存するため、
-      // ここでは簡易的に users コレクションを email でクエリ
-      const usersSnap = await db.collection("users").where("email", "==", email).get();
-      for (const userDoc of usersSnap.docs) {
-        const uid = userDoc.id;
-        const subs = [
-          { col: "favorites", field: "ticker" },
-          { col: "portfolio", field: "ticker" },
-        ];
-        for (const s of subs) {
-          const ss = await db.collection("users").doc(uid).collection(s.col).get();
-          for (const d of ss.docs) {
-            const t = (d.data() as Record<string, unknown>)[s.field];
-            if (typeof t === "string" && /^\d{3,4}[A-Z]?$/.test(t)) tickerSet.add(t);
-          }
-        }
+      // 2026-12-08 修正: users/{uid} 本体は空なので where("email") は常に 0 件だった (毎回フォールバック銘柄に落ちていた)
+      const uid = await resolveUidByEmail(email);
+      if (!uid) continue;
+      for (const t of await collectUserTickers(uid)) {
+        if (/^\d{3,4}[A-Z]?$/.test(t)) tickerSet.add(t);
       }
     }
   } catch (e) {

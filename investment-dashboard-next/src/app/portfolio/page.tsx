@@ -24,6 +24,7 @@ import {
   updateTrade,
   getSplitLedger,
   addSplitToLedger,
+  getPlayCards,
   type SplitLedgerItem,
   type Holding,
   type HoldingLayer,
@@ -49,6 +50,8 @@ import { TIER_META, type PortfolioTerrainSummary } from "@/lib/fragile-terrain";
 import WarChestCard from "@/components/WarChestCard";
 import PortfolioDiagnosis from "./PortfolioDiagnosis";
 import CashReconcile from "./CashReconcile";
+import PlayCardStrip from "./PlayCardStrip";
+import type { PlayCard, CardQuote } from "@/lib/play-card";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
@@ -225,6 +228,20 @@ export default function PortfolioPage() {
   const [tickerPatterns, setTickerPatterns] = useState<Record<string, Record<string, PatternData[]>>>({});
   // 次回決算日 (ticker → {date, daysToNext})。「知らずに決算を跨ぐ」事故を防ぐ
   const [earningsMap, setEarningsMap] = useState<Record<string, { date: string | null; daysToNext: number | null }>>({});
+  // 🗺 作戦カード (1 銘柄 1 枚) と、その 1 行表示に使う相場断面 (25 日線からの距離など)
+  const [playCards, setPlayCards] = useState<Record<string, PlayCard>>({});
+  const [cardQuotes, setCardQuotes] = useState<Record<string, CardQuote>>({});
+  const holdingTickersKey = useMemo(() => [...new Set(holdings.filter((h) => h.market === "JP").map((h) => h.ticker))].sort().join(","), [holdings]);
+  useEffect(() => {
+    if (!user) return;
+    getPlayCards(user.uid).then((list) => setPlayCards(Object.fromEntries(list.filter((c) => c.status === "active").map((c) => [c.ticker, c])))).catch(() => {});
+  }, [user]);
+  useEffect(() => {
+    if (!holdingTickersKey) return;
+    let cancelled = false;
+    fetch(`/api/play-cards/quotes?tickers=${encodeURIComponent(holdingTickersKey)}`).then((r) => r.json()).then((j) => { if (!cancelled && j?.ok) setCardQuotes(j.quotes ?? {}); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [holdingTickersKey]);
   const [patternsLoading, setPatternsLoading] = useState(false);
 
   // オートコンプリート
@@ -1596,7 +1613,7 @@ export default function PortfolioPage() {
               </div>
             )}
 
-            {tickerGroups.map((g) => {
+            {tickerGroups.map((g, gi) => {
               const sym = currencySymbol(g.market);
               const isUp = (g.totalPnl ?? 0) >= 0;
               const pnlColor = isUp ? "var(--color-up)" : "var(--color-down)";
@@ -1779,6 +1796,24 @@ export default function PortfolioPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* 🗺 作戦カード: 入った理由・出口・期限をこの場で書く (見張りは cron) */}
+                  {user && (
+                    <PlayCardStrip
+                      uid={user.uid}
+                      ticker={g.ticker}
+                      name={g.name}
+                      market={g.market}
+                      avgCost={g.weightedAvgCost}
+                      price={g.currentPrice}
+                      defaultMode={g.lots.some((l) => layerOf(l) === "trade" || layerOf(l) === null) ? "swing" : "long"}
+                      nextEarnings={earningsMap[g.ticker]?.date ?? null}
+                      card={playCards[g.ticker] ?? null}
+                      quote={cardQuotes[g.ticker] ?? null}
+                      showHelp={gi === 0}
+                      onChange={(t, c) => setPlayCards((prev) => { const next = { ...prev }; if (c) next[t] = c; else delete next[t]; return next; })}
+                    />
+                  )}
 
                   {/* 常時表示のコンパクトチャート (展開してない時のみ) */}
                   {!chartExpandedTickers.has(g.ticker) && (

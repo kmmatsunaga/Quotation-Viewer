@@ -16,6 +16,7 @@ import {
   limit as fsLimit,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import type { PlayCard } from "./play-card";
 
 // ユーザーごとのコレクションパスを返す
 function userCol(uid: string, name: string) {
@@ -937,4 +938,30 @@ export async function updateIfThenRule(uid: string, id: string, patch: Record<st
 
 export async function deleteIfThenRule(uid: string, id: string) {
   return deleteDoc(doc(db, "users", uid, "ifThenRules", id));
+}
+
+// ============================================================
+// 🗺 作戦カード (users/{uid}/playCards/{ticker}) — 1 銘柄 1 枚
+//   入った理由・利確・撤退・期限・前提を先に書く。見張りは /api/cron/play-watch
+// ============================================================
+export async function getPlayCards(uid: string): Promise<PlayCard[]> {
+  const snap = await getDocs(userCol(uid, "playCards"));
+  return snap.docs.map((d) => ({ ...(d.data() as PlayCard), ticker: d.id }));
+}
+
+/** 保存。線を変えたら通知済みの記録は消す (新しい線でもう一度見張る) */
+export async function savePlayCard(uid: string, card: PlayCard, isNew: boolean) {
+  const { createdAt: _c, updatedAt: _u, ...rest } = card;
+  void _c; void _u;
+  return setDoc(doc(db, "users", uid, "playCards", card.ticker), {
+    ...rest,
+    status: "active",
+    notified: {},
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+
+export async function deletePlayCard(uid: string, ticker: string) {
+  return deleteDoc(doc(db, "users", uid, "playCards", ticker));
 }

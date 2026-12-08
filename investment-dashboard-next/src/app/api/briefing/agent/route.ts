@@ -4,6 +4,7 @@ import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 import { getCronOrigin } from "@/lib/cron-origin";
 import { getJpNameMap } from "@/lib/jp-stocks-cache";
 import { sendLineMessage } from "@/lib/line-notify";
+import { positionOf, summarizeCard, type PlayCard } from "@/lib/play-card";
 
 /**
  * 🤖 朝のAIブリーフィング — クラウドルーティン (Claude Code, Opus 5) との受け口
@@ -250,6 +251,23 @@ export async function GET(req: NextRequest) {
     const regime = regimeSnap.data() ?? {};
     const prev = prevBriefSnap.docs[0]?.data() ?? null;
 
+    // 6. 🗺 作戦カード: 本人が先に決めた出口・前提と、その現在地 (線まであと何 %、期限まで何営業日)
+    const cardSnap = await db.collection("users").doc(uid).collection("playCards").where("status", "==", "active").get();
+    const playCards = cardSnap.docs.map((d) => {
+      const c = { ...(d.data() as PlayCard), ticker: d.id };
+      const h = holdingsWithPx.find((x) => x.ticker === c.ticker);
+      const pos = positionOf(c, h?.last != null ? { price: h.last, dist25Pct: null } : null, today);
+      const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
+      return {
+        ticker: c.ticker, name: c.name, mode: c.mode, summary: summarizeCard(c),
+        reason: c.reason, thesis: c.thesis, breakIf: c.breakIf,
+        toTakeProfitPct: r1(pos.toTakeProfitPct), toStopLossPct: r1(pos.toStopLossPct),
+        daysToDeadline: pos.daysToDeadline, daysToReview: pos.daysToReview,
+      };
+    });
+    const carded = new Set(playCards.map((c) => c.ticker));
+    const holdingsWithoutCard = [...new Set(holdings.filter((h) => !carded.has(h.ticker) && h.account !== "nisa").map((h) => `${h.name} (${h.ticker})`))];
+
     return NextResponse.json({
       ok: true,
       generatedAt: new Date().toISOString(),
@@ -264,6 +282,9 @@ export async function GET(req: NextRequest) {
       compass: (compass as { compass?: unknown }).compass ?? compass,
       holdings: holdingsWithPx,
       recentTransactions: txSnap.docs.map((d) => { const t = d.data(); return { date: t.date, type: t.type, ticker: t.ticker, name: t.name, shares: t.shares, price: t.price, account: t.account ?? null }; }),
+      /** 作戦カード: 本人が決めた線。ここに無いことを勝手に出口として語らない */
+      playCards,
+      holdingsWithoutCard,
       ifThenRules: rulesSnap.docs.map((d) => { const r = d.data(); delete r.createdAt; return { id: d.id, ...r }; }),
       riskFlags: ((riskFlags as { flags?: { ticker: string }[] }).flags ?? []).map((f) => ({
         ...f, name: holdings.find((h) => h.ticker === f.ticker)?.name ?? names.get(f.ticker) ?? f.ticker,

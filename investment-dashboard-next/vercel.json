@@ -119,6 +119,14 @@
       "schedule": "45 7 * * 1-5"
     },
     {
+      "path": "/api/cron/play-watch",
+      "schedule": "40 2 * * 1-5"
+    },
+    {
+      "path": "/api/cron/play-watch",
+      "schedule": "45 6 * * 1-5"
+    },
+    {
       "path": "/api/cron/crash-sentinel",
       "schedule": "0 23 * * 1-5"
     },

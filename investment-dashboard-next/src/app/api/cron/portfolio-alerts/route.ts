@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, resolveUidByEmail, getUserLineCreds, collectUserTickers } from "@/lib/firebase-admin";
 import { sendLineMessage } from "@/lib/line-notify";
 import { getCronOrigin } from "@/lib/cron-origin";
 
@@ -68,33 +68,20 @@ export async function GET(req: NextRequest) {
 
   for (const email of emails) {
     try {
-      const usersSnap = await db.collection("users").where("email", "==", email).get();
-      if (usersSnap.empty) {
+      // 2026-12-08 修正: users/{uid} 本体は空 (where("email") は常に 0 件)、保有は holdings、LINE は settings 配下
+      const resolvedUid = await resolveUidByEmail(email);
+      if (!resolvedUid) {
         results.push({ email, sent: false, events: 0, error: "user not found" });
         continue;
       }
 
-      for (const userDoc of usersSnap.docs) {
-        const uid = userDoc.id;
-        const userData = userDoc.data() as Record<string, unknown>;
-        const channelAccessToken = userData.lineChannelAccessToken as string | undefined;
-        const lineUserId = userData.lineUserId as string | undefined;
+      for (const uid of [resolvedUid]) {
+        const creds = await getUserLineCreds(uid);
+        const channelAccessToken = creds?.token;
+        const lineUserId = creds?.lineUserId;
 
-        // ポートフォリオ + favorites の ticker を集める
-        const tickerSet = new Set<string>();
-        const subs = [
-          { col: "favorites", field: "ticker" },
-          { col: "portfolio", field: "ticker" },
-          { col: "watchlist", field: "ticker" },
-        ];
-        for (const s of subs) {
-          const ss = await db.collection("users").doc(uid).collection(s.col).get();
-          for (const d of ss.docs) {
-            const t = (d.data() as Record<string, unknown>)[s.field];
-            if (typeof t === "string" && /^\d{3,4}[A-Z]?$/.test(t)) tickerSet.add(t);
-          }
-        }
-        const tickers = Array.from(tickerSet);
+        // 保有 + お気に入りの ticker (日本株のみ)
+        const tickers = (await collectUserTickers(uid)).filter((t) => /^\d{3,4}[A-Z]?$/.test(t));
         if (tickers.length === 0) continue;
 
         // 通知済記録を取得
@@ -259,6 +246,6 @@ function buildAlertMessage(items: {
     lines.push("");
   }
 
-  lines.push("📱 詳細: https://quotation-viewer.vercel.app/portfolio");
+  lines.push("📱 詳細は Cavka の資産ページで");
   return lines.join("\n");
 }

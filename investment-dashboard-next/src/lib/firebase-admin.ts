@@ -72,6 +72,24 @@ export async function resolveUidByEmail(email: string): Promise<string | null> {
   }
 }
 
+/**
+ * LINE の送信先 (users/{uid}/settings/lineChannelAccessToken, lineUserId の value)。
+ *
+ * 注意: users/{uid} ドキュメント本体は空なので、`userDoc.data().lineChannelAccessToken` は常に undefined。
+ * 2026-12-08 まで crash-sentinel / portfolio-alerts がそちらを読んでいて、LINE が一度も飛んでいなかった。
+ */
+export async function getUserLineCreds(uid: string): Promise<{ token: string; lineUserId: string } | null> {
+  try {
+    const s = getAdminDb().collection("users").doc(uid).collection("settings");
+    const [t, u] = await Promise.all([s.doc("lineChannelAccessToken").get(), s.doc("lineUserId").get()]);
+    const token = t.data()?.value as string | undefined;
+    const lineUserId = u.data()?.value as string | undefined;
+    return token && lineUserId ? { token, lineUserId } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** ユーザーの監視対象ティッカーを収集 (お気に入り=watchlist + 保有=holdings) */
 export async function collectUserTickers(uid: string): Promise<string[]> {
   const db = getAdminDb();

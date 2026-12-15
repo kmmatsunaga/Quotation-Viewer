@@ -16,12 +16,28 @@
  *     前半だけで勝っていたパターンは「時代の産物」であって法則ではない。
  *  4. 【ベースライン】同じゲートを通した全行の成績を patternId='__baseline__'
  *     として並記する。パターンの成績は必ずこれと比べて読む。
+ *  5. 【見本だけで測る】(v2: 2026-12-15) 画面に出るのは見本 (質52以上 = A/B) だけなので、
+ *     型ごとの成績も見本だけで測る。同じマスの型崩れ (C) は patternId='<id>#C' として並記し、
+ *     「質の高い見本は、型崩れと比べて成績が違うのか」を確かめられるようにする。
  */
+
+/**
+ * 表の名前 (v2: 2026-12-15 の判定エンジン作り直し)。
+ * 旧エンジンの表 (pattern_daily / pattern_outcomes) とは別名にしてある。
+ * 古いコードが残っている環境 (例: 復帰した Vercel) の定時処理が走っても、
+ * 旧判定の行が新しい成績に混ざらないようにするため。
+ */
+export const PATTERN_DAILY_TABLE = "pattern_daily_v2";
+export const PATTERN_OUTCOMES_TABLE = "pattern_outcomes_v2";
+export const PATTERN_EXIT_SIM_TABLE = "pattern_exit_sim";
+
+/** 見本 (A/B) と型崩れ (C) の境目。chart-patterns.ts の GRADE_B と同じ値 */
+const GRADE_B = 52;
 
 export function buildPatternOutcomesSql(project: string): string {
   const P = `${project}.cavka`;
   return `
-CREATE OR REPLACE TABLE \`${P}.pattern_outcomes\` AS
+CREATE OR REPLACE TABLE \`${P}.${PATTERN_OUTCOMES_TABLE}\` AS
 WITH fwd AS (
   SELECT ticker, date, close, turnover,
          LEAD(close, 5)  OVER w AS c5,
@@ -37,7 +53,7 @@ base AS (
     IF(f.close >= 50 AND ABS((f.c5  / f.close - 1) * 100) <= 60,  (f.c5  / f.close - 1) * 100, NULL) AS fwd5,
     IF(f.close >= 50 AND ABS((f.c20 / f.close - 1) * 100) <= 100, (f.c20 / f.close - 1) * 100, NULL) AS fwd20,
     IF(f.close >= 50 AND ABS((f.c60 / f.close - 1) * 100) <= 200, (f.c60 / f.close - 1) * 100, NULL) AS fwd60
-  FROM \`${P}.pattern_daily\` p
+  FROM \`${P}.${PATTERN_DAILY_TABLE}\` p
   JOIN fwd f USING (ticker, date)
   WHERE f.turnover >= 1e8 AND f.close >= 100
 ),
@@ -47,7 +63,7 @@ mid AS (
 ),
 -- パターン別 + '__baseline__' (全行) を1回のスキャンで出す
 tagged AS (
-  SELECT patternId, date, fwd5, fwd20, fwd60 FROM base
+  SELECT IF(confidence >= ${GRADE_B}, patternId, CONCAT(patternId, '#C')) AS patternId, date, fwd5, fwd20, fwd60 FROM base
   UNION ALL
   SELECT '__baseline__', date, fwd5, fwd20, fwd60 FROM base
 ),

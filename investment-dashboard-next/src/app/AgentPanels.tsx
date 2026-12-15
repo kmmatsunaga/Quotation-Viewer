@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { recommendExit } from "@/lib/recommend-exit";
+import { jstToday } from "@/lib/play-card";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
@@ -17,6 +19,7 @@ interface HorizonPick {
 }
 
 interface DailyRec {
+  date?: string;
   recommendations: {
     ticker: string;
     name: string;
@@ -339,6 +342,20 @@ function RecommendationPanel({ rec, loading, onRefresh }: { rec: DailyRec | null
                       {r.caution}
                     </div>
                   )}
+                  {/* 🎯 出口の目安 (短期・中期のみ)。推薦時の株価から機械的に引いた出発点 */}
+                  {(() => {
+                    const ex = recommendExit(r.price, r.market, rec.date ?? jstToday(), horizon);
+                    if (!ex) return null;
+                    const cur = r.market === "US" ? "$" : "¥";
+                    return (
+                      <div className="text-[10px] mt-1" style={MONO} title="推薦時の株価から機械的に引いた出発点。数字はあなたが決めてください (根拠は「おすすめ」画面の ? に)">
+                        <span style={{ color: "#4ade80" }}>利確の目安 {cur}{ex.tp.toLocaleString()} (+{ex.tpPct}%)</span>
+                        <span className="text-[var(--color-text-secondary)]"> ・ </span>
+                        <span style={{ color: "#f87171" }}>撤退の目安 {cur}{ex.sl.toLocaleString()} (−{ex.slPct}%)</span>
+                        <span className="text-[var(--color-text-secondary)]"> ・ 期限 {ex.deadline.slice(5).replace("-", "/")}</span>
+                      </div>
+                    );
+                  })()}
                 </button>
               ))}
             </div>

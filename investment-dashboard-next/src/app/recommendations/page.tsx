@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import NetCashStory from "@/components/NetCashStory";
+import { recommendExit, type RecommendExit } from "@/lib/recommend-exit";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
@@ -251,7 +252,7 @@ export default function RecommendationsPage() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {horizonList.map((r, idx) => (
                           <div key={r.ticker}>
-                            <HorizonCard rank={idx + 1} pick={r} onClick={() => router.push(`/stock/${r.ticker}`)} />
+                            <HorizonCard rank={idx + 1} pick={r} exit={recommendExit(r.price, r.market, selected.date, effTf)} onClick={() => router.push(`/stock/${r.ticker}`)} />
                             {effTf === "kiyohara" && <KiyoharaStoryToggle ticker={r.ticker} />}
                           </div>
                         ))}
@@ -320,7 +321,7 @@ function KiyoharaStoryToggle({ ticker }: { ticker: string }) {
   );
 }
 
-function HorizonCard({ rank, pick, onClick }: { rank: number; pick: HorizonPick; onClick: () => void }) {
+function HorizonCard({ rank, pick, exit, onClick }: { rank: number; pick: HorizonPick; exit?: RecommendExit | null; onClick: () => void }) {
   const scoreColor = pick.score >= 80 ? "#22c55e" : pick.score >= 65 ? "#fbbf24" : "var(--color-accent)";
   const rankColor = rank <= 3 ? "#fbbf24" : "var(--color-text-secondary)";
   return (
@@ -362,6 +363,19 @@ function HorizonCard({ rank, pick, onClick }: { rank: number; pick: HorizonPick;
       {pick.caution && (
         <div className="text-[10px] mt-1.5 pt-1.5 border-t border-[var(--color-border)]" style={{ color: "#fbbf24", ...MONO }}>
           {pick.caution}
+        </div>
+      )}
+      {/* 🎯 出口の目安: 推薦時の株価から機械的に引いた線。数字を決めるのは自分 */}
+      {exit && (
+        <div
+          className="text-[10px] mt-1.5 pt-1.5 border-t border-[var(--color-border)]"
+          style={MONO}
+          title="推薦時の株価から機械的に引いた出発点です。過去の推薦に総当たりで当てて一番安定していた組み合わせ。数字はあなたが決めてください"
+        >
+          <span style={{ color: "#4ade80" }}>利確の目安 {pick.market === "US" ? "$" : "¥"}{exit.tp.toLocaleString()} (+{exit.tpPct}%)</span>
+          <span className="text-[var(--color-text-secondary)]"> ・ </span>
+          <span style={{ color: "#f87171" }}>撤退の目安 {pick.market === "US" ? "$" : "¥"}{exit.sl.toLocaleString()} (−{exit.slPct}%)</span>
+          <span className="text-[var(--color-text-secondary)]"> ・ 期限 {exit.deadline.slice(5).replace("-", "/")}{exit.expired && " (過ぎています)"}</span>
         </div>
       )}
     </button>

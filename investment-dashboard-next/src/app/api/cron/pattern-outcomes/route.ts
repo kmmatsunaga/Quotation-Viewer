@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BigQuery } from "@google-cloud/bigquery";
 import { detectPattern, type Candle } from "@/lib/chart-patterns";
-import { buildPatternOutcomesSql } from "@/lib/pattern-outcomes-sql";
+import { buildPatternOutcomesSql, PATTERN_DAILY_TABLE } from "@/lib/pattern-outcomes-sql";
 
 /**
  * GET /api/cron/pattern-outcomes — 📏 パターン答え合わせの日次更新
@@ -10,7 +10,9 @@ import { buildPatternOutcomesSql } from "@/lib/pattern-outcomes-sql";
  *  1. 最新営業日の全銘柄を【UIと同じエンジン】で判定 → pattern_daily に追記
  *  2. pattern_outcomes (25パターン×3ホライズンの実測成績) を再集計
  *
- * 判定には直近130営業日の履歴が要る (MA75+余白80本)。
+ * 判定には直近240営業日の履歴を使う (v2 エンジンは「チャートに映る長さ」= 長期線の約3倍で
+ * 値動きの大きさを測り、2倍の長さで横ばいかどうかを見るため)。画面 (10年) と同じ判定になる長さ。
+ * 行数が多いので BQ の結果は流しながら銘柄ごとに処理する (全行をメモリに載せない)。
  * pattern_daily に最新日が既にあれば冪等スキップ。
  */
 
@@ -21,6 +23,7 @@ export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 const MIN_BARS = 80;
+const HISTORY_DAYS = 240;
 
 interface Row {
   ticker: string;
@@ -46,13 +49,15 @@ function toCandles(rows: Row[]): Candle[] {
         high = low + range;
       }
     }
-    out.push({ time: r.d, open, high, low, close: r.close, volume: 0 });
+    out.push({ time: r.d, open, high: Math.max(high, open, r.close), low: Math.min(low, open, r.close), close: r.close, volume: 0 });
   }
   return out;
 }
 
 export async function GET(req: NextRequest) {
   const dry = req.nextUrl.searchParams.get("dry") === "1";
+  // 確認用: dry のときだけ、本日分が処理済みでも判定まで通す (書き込みはしない)
+  const force = dry && req.nextUrl.searchParams.get("force") === "1";
   const authHeader = req.headers.get("authorization");
   if (!dry && CRON_SECRET && authHeader !== `Bearer ${CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -67,18 +72,17 @@ export async function GET(req: NextRequest) {
     const today = (dRow as { d: string }).d;
 
     const [[pRow]] = await bq.query(`
-      SELECT FORMAT_DATE('%Y-%m-%d', MAX(date)) AS d FROM \`${P}.pattern_daily\``);
+      SELECT FORMAT_DATE('%Y-%m-%d', MAX(date)) AS d FROM \`${P}.${PATTERN_DAILY_TABLE}\``);
     const lastDone = (pRow as { d: string | null }).d;
-    if (lastDone === today) {
+    if (lastDone === today && !force) {
       return NextResponse.json({ ok: true, today, note: "本日分は処理済み (冪等)" });
     }
 
-    // 直近130営業日の履歴 (判定に MA75+余白 が必要)
-    const [rows] = await bq.query({
+    const stream = bq.createQueryStream({
       query: `
         WITH days AS (
           SELECT DISTINCT date FROM \`${P}.daily_features\`
-          ORDER BY date DESC LIMIT 130
+          ORDER BY date DESC LIMIT ${HISTORY_DAYS}
         )
         SELECT ticker, FORMAT_DATE('%Y-%m-%d', date) AS d, close,
                openToClosePct, rangePct, rangePosClose
@@ -89,27 +93,30 @@ export async function GET(req: NextRequest) {
       location: "asia-northeast1",
     });
 
-    const all = rows as Row[];
     const inserts: { date: string; ticker: string; patternId: string; confidence: number }[] = [];
-    let i = 0;
-    while (i < all.length) {
-      let j = i;
-      while (j < all.length && all[j].ticker === all[i].ticker) j++;
-      const series = all.slice(i, j);
-      // 最新日の行を持つ銘柄だけ、その日を判定
-      if (series.length >= MIN_BARS && series[series.length - 1].d === today) {
-        const det = detectPattern(toCandles(series), "daily", 1, series.length - 1);
-        if (det.length > 0) {
-          inserts.push({ date: today, ticker: series[0].ticker, patternId: det[0].pattern.id, confidence: Math.round(det[0].confidence) });
-        }
+    // 最新日の行を持つ銘柄だけ、その日を判定
+    const flush = (series: Row[]) => {
+      if (series.length < MIN_BARS || series[series.length - 1].d !== today) return;
+      const det = detectPattern(toCandles(series), "daily", 1, series.length - 1);
+      if (det.length > 0) {
+        inserts.push({ date: today, ticker: series[0].ticker, patternId: det[0].pattern.id, confidence: Math.round(det[0].confidence) });
       }
-      i = j;
+    };
+    let cur: Row[] = [];
+    for await (const r of stream as AsyncIterable<Row>) {
+      if (cur.length > 0 && cur[0].ticker !== r.ticker) { flush(cur); cur = []; }
+      cur.push(r);
+    }
+    if (cur.length > 0) flush(cur);
+
+    if (dry) {
+      const byGrade = { A: 0, B: 0, C: 0 };
+      for (const r of inserts) byGrade[r.confidence >= 72 ? "A" : r.confidence >= 52 ? "B" : "C"]++;
+      return NextResponse.json({ ok: true, today, wouldInsert: inserts.length, byGrade, dry: true });
     }
 
-    if (dry) return NextResponse.json({ ok: true, today, wouldInsert: inserts.length, dry: true });
-
     // pattern_daily は既存テーブルなので streaming insert でよい (DDL直後の罠は該当しない)
-    const table = bq.dataset("cavka").table("pattern_daily");
+    const table = bq.dataset("cavka").table(PATTERN_DAILY_TABLE);
     for (let k = 0; k < inserts.length; k += 500) {
       await table.insert(inserts.slice(k, k + 500));
     }

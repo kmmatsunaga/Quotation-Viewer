@@ -14,7 +14,20 @@ export interface PatternData {
   strength: number;
   direction: string;
   phase: string;
+  /** 見本としての質 0-100 */
   confidence: number;
+  /** A = 見本になる / B = 形は合っている / C = このマスに近いが型崩れ */
+  grade?: "A" | "B" | "C";
+  /** 満たしている条件 / 崩れている条件 */
+  why?: string[];
+  weak?: string[];
+  /** 出口の目安 (買い候補として読める型のみ) */
+  exit?: {
+    kind: string; entry: number;
+    stop: number; stopBasis: string; stopPct: number;
+    target: number; targetBasis: string; targetPct: number;
+    rr: number; bars: number;
+  } | null;
   timeframe: string;
   summary?: {
     maOrder: string;

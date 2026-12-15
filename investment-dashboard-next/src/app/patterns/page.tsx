@@ -67,7 +67,7 @@ interface TickerPattern {
 }
 
 // sessionStorage keys
-const SS_SCAN_RESULTS = "cavka_pattern_scanResults_v2";
+const SS_SCAN_RESULTS = "cavka_pattern_scanResults_v3"; // v3: 判定エンジン v2 (等級・出口の目安つき)
 const SS_SCAN_SOURCE = "cavka_pattern_scanSource";
 const SS_SCANNED_ALL = "cavka_pattern_scannedAll";
 const SS_TIMEFRAME = "cavka_pattern_timeframe_v2";
@@ -101,12 +101,31 @@ interface Outcome {
   stable: boolean;
 }
 
+/** 出口の目安どおりに機械的に出入りした場合の実測 */
+interface ExitSim {
+  patternId: string; grade: string; holdDays: number; n: number;
+  winPct: number; avgRet: number; avgR: number; tpPct: number; slPct: number; timePct: number;
+  holdOnlyRet: number; baselineRet: number; tVsBaseline: number | null;
+}
+
+/** 見本 (A/B) か。型崩れ (C) はマスには入るが、候補としては出さない */
+const isModel = (p?: PatternData | null) => !!p && p.grade !== "C";
+const GRADE_STYLE: Record<string, { c: string; label: string }> = {
+  A: { c: "#2dd4bf", label: "見本 A" },
+  B: { c: "#fbbf24", label: "見本 B" },
+  C: { c: "#8a9aba", label: "型崩れ" },
+};
+const yen = (v: number) => (v >= 1000 ? Math.round(v).toLocaleString() : String(v));
+
 export default function PatternsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const [selectedPattern, setSelectedPattern] = useState<PatternInfo | null>(null);
   // 実測成績: patternId → horizon → Outcome ('__baseline__' は全銘柄・全日の物差し)
   const [outcomes, setOutcomes] = useState<Map<string, Map<number, Outcome>>>(new Map());
+  const [exitSim, setExitSim] = useState<ExitSim[]>([]);
+  // 型崩れ (C) も並べるか。既定は見本だけ
+  const [showWeak, setShowWeak] = useState(false);
   useEffect(() => {
     (async () => {
       try {
@@ -120,6 +139,7 @@ export default function PatternsPage() {
           m.get(o.patternId)!.set(o.horizon, o);
         }
         setOutcomes(m);
+        setExitSim((j.exitSim ?? []) as ExitSim[]);
       } catch { /* 実測が取れなくても図鑑としては動く */ }
     })();
   }, []);
@@ -322,7 +342,7 @@ export default function PatternsPage() {
           if (!patternInfo) continue;
           const matches = results.filter((r) => {
             const pats = r.patterns[timeframe];
-            return pats && pats.length > 0 && pats[0].id === pid;
+            return pats && pats.length > 0 && pats[0].id === pid && isModel(pats[0]);
           });
           if (matches.length > 0) {
             watchedMatches.push({
@@ -372,20 +392,21 @@ export default function PatternsPage() {
   }, [getSourceStocks, user, lineEnabled, watchedPatterns, timeframe]);
 
   // Matching stocks for selected pattern
-  const matchingStocks = selectedPattern
-    ? scanResults.filter((r) => {
-        const pats = r.patterns[timeframe];
-        if (!pats || pats.length === 0) return false;
-        return pats[0].id === selectedPattern.id;
-      })
+  // 見本としての質が高い順。型崩れ (C) は既定では出さない
+  const allMatches = selectedPattern
+    ? scanResults
+        .filter((r) => r.patterns[timeframe]?.[0]?.id === selectedPattern.id)
+        .sort((a, b) => (b.patterns[timeframe]?.[0]?.confidence ?? 0) - (a.patterns[timeframe]?.[0]?.confidence ?? 0))
     : [];
+  const weakCount = allMatches.filter((r) => !isModel(r.patterns[timeframe]?.[0])).length;
+  const matchingStocks = showWeak ? allMatches : allMatches.filter((r) => isModel(r.patterns[timeframe]?.[0]));
 
   // Count watched pattern matches
   const watchedMatchCount = scannedAll
     ? Array.from(watchedPatterns).reduce((sum, pid) => {
         return sum + scanResults.filter((r) => {
           const pats = r.patterns[timeframe];
-          return pats && pats.length > 0 && pats[0].id === pid;
+          return pats && pats.length > 0 && pats[0].id === pid && isModel(pats[0]);
         }).length;
       }, 0)
     : 0;
@@ -563,7 +584,7 @@ export default function PatternsPage() {
               const matchCount = scannedAll
                 ? scanResults.filter((r) => {
                     const pats = r.patterns[timeframe];
-                    return pats && pats.length > 0 && pats[0].id === pattern.id;
+                    return pats && pats.length > 0 && pats[0].id === pattern.id && isModel(pats[0]);
                   }).length
                 : null;
 
@@ -716,7 +737,7 @@ export default function PatternsPage() {
             return (
               <div className="p-3 rounded" style={{ background: "rgba(0,240,255,0.03)", border: "1px solid rgba(0,240,255,0.15)" }}>
                 <div className="text-[10px] uppercase tracking-[0.1em] text-[var(--color-accent)] mb-2" style={MONO}>
-                  📏 実測の答え合わせ (日足・2021-11以降の全出現、売買代金1億以上)
+                  📏 実測の答え合わせ (日足・2021-11以降の見本 A/B の全出現、売買代金1億以上)
                 </div>
                 <div className="overflow-x-auto">
                   <table className="text-[11px] w-full" style={MONO}>
@@ -772,12 +793,41 @@ export default function PatternsPage() {
             );
           })()}
 
+          {/* 🎯 出口の目安どおりに出入りした場合の実測 (中期軸・買い候補の型のみ) */}
+          {timeframe === "daily" && (() => {
+            const s = exitSim.find((x) => x.patternId === selectedPattern.id && x.grade === "AB" && x.holdDays === 10);
+            if (!s) return null;
+            const c = exitSim.find((x) => x.patternId === selectedPattern.id && x.grade === "C" && x.holdDays === 10);
+            const sg = (v: number) => `${v >= 0 ? "+" : ""}${v}%`;
+            return (
+              <div className="p-3 rounded text-[11px] leading-relaxed" style={{ background: "rgba(74,222,128,0.04)", border: "1px solid rgba(74,222,128,0.2)", ...MONO }}>
+                <div className="text-[10px] uppercase tracking-[0.1em] mb-1" style={{ color: "#4ade80" }}>
+                  🎯 出口の目安どおりに出入りしたら (実測・期限10営業日)<HelpTip id="pattern-exit" size={14} />
+                </div>
+                <div>
+                  見本 {s.n.toLocaleString()} 回: 1回あたり <b style={{ color: s.avgRet >= 0 ? "#4ade80" : "#f87171" }}>{sg(s.avgRet)}</b>
+                  {" "}(勝率 {Math.round(s.winPct)}%、利確 {Math.round(s.tpPct)}% / 撤退 {Math.round(s.slPct)}% / 期限切れ {Math.round(s.timePct)}%)
+                </div>
+                <div className="text-[var(--color-text-secondary)]">
+                  比べる相手: 同じ入口で線を使わず10日持つだけ {sg(s.holdOnlyRet)}、全銘柄を10日持つだけ {sg(s.baselineRet)}
+                  {s.tVsBaseline != null && <> (全体との差の t = {s.tVsBaseline}{Math.abs(s.tVsBaseline) < 2 && " — 偶然と区別できない"})</>}
+                  {c && <>。型崩れ (C) {c.n.toLocaleString()} 回は {sg(c.avgRet)}</>}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* マッチした銘柄リスト */}
           {scannedAll ? (
             matchingStocks.length > 0 ? (
               <div>
-                <span className="text-[10px] uppercase tracking-[0.1em] text-[var(--color-text-secondary)] block mb-2" style={MONO}>
-                  Matching Stocks ({matchingStocks.length})<HelpTip id="pattern-chart" size={14} />
+                <span className="text-[10px] uppercase tracking-[0.1em] text-[var(--color-text-secondary)] flex items-center gap-2 flex-wrap mb-2" style={MONO}>
+                  <span>見本 ({matchingStocks.length}) — 質の高い順<HelpTip id="pattern-grade" size={14} /><HelpTip id="pattern-chart" size={14} /></span>
+                  {weakCount > 0 && (
+                    <button onClick={() => setShowWeak((v) => !v)} className="normal-case tracking-normal underline" style={{ color: "var(--color-text-secondary)" }}>
+                      {showWeak ? "型崩れを隠す" : `型崩れ ${weakCount} 件も見る`}
+                    </button>
+                  )}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                   {matchingStocks.map((s) => {
@@ -853,17 +903,39 @@ export default function PatternsPage() {
                           </div>
                           <div className="text-xs text-[var(--color-text)] mt-1 truncate pr-7">{s.name}</div>
                           <RiskFlagBadges f={riskFlags.get(s.ticker)} />
-                          {topPattern && (
-                            <div className="mt-1.5 flex items-center gap-2 text-[9px] text-[var(--color-text-secondary)]" style={MONO}>
-                              <span>conf: {topPattern.confidence}</span>
-                              {topPattern.summary && (
-                                <span>ROC5: {topPattern.summary.roc5 > 0 ? "+" : ""}{topPattern.summary.roc5}%</span>
-                              )}
-                            </div>
-                          )}
+                          {topPattern && (() => {
+                            const g = GRADE_STYLE[topPattern.grade ?? "B"];
+                            const tip = [
+                              ...(topPattern.why ?? []).map((w) => `○ ${w}`),
+                              ...(topPattern.weak ?? []).map((w) => `× ${w}`),
+                            ].join("\n");
+                            return (
+                              <div className="mt-1.5 flex items-center gap-2 text-[9px] text-[var(--color-text-secondary)]" style={MONO} title={tip}>
+                                <span className="px-1 py-0.5 font-bold" style={{ color: g.c, border: `1px solid ${g.c}`, borderRadius: 2 }}>
+                                  {g.label} {topPattern.confidence}
+                                </span>
+                                {topPattern.summary && (
+                                  <span>5本で {topPattern.summary.roc5 > 0 ? "+" : ""}{topPattern.summary.roc5}%</span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </button>
                         {/* チャート: 画面の軸と同じ足・同じ移動平均。カードごとに切り替え可 */}
-                        <PatternMiniChart ticker={s.ticker} axis={timeframe} />
+                        <PatternMiniChart ticker={s.ticker} axis={timeframe} guide={topPattern?.exit ?? null} />
+                        {/* 🎯 出口の目安 (買い候補として読める型だけ)。数字を決めるのは自分 */}
+                        {topPattern?.exit && (
+                          <div className="mt-1 text-[9px] leading-relaxed" style={MONO}>
+                            <div title={topPattern.exit.targetBasis}>
+                              <span style={{ color: "#4ade80" }}>利確の目安 {yen(topPattern.exit.target)}</span>
+                              <span className="text-[var(--color-text-secondary)]"> (+{topPattern.exit.targetPct}%)</span>
+                            </div>
+                            <div title={topPattern.exit.stopBasis}>
+                              <span style={{ color: "#f87171" }}>撤退の目安 {yen(topPattern.exit.stop)}</span>
+                              <span className="text-[var(--color-text-secondary)]"> ({topPattern.exit.stopPct}%) ・期限 {topPattern.exit.bars}本</span>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -871,7 +943,12 @@ export default function PatternsPage() {
               </div>
             ) : (
               <div className="text-center py-6">
-                <span className="text-sm text-[var(--color-text-secondary)]">このパターンにマッチする銘柄はありません</span>
+                <span className="text-sm text-[var(--color-text-secondary)]">
+                  いま、この型の見本になる銘柄はありません (無理に挙げません)。
+                  {weakCount > 0 && (
+                    <button onClick={() => setShowWeak(true)} className="underline ml-1">型崩れ {weakCount} 件を見る</button>
+                  )}
+                </span>
               </div>
             )
           ) : (
@@ -891,23 +968,23 @@ export default function PatternsPage() {
             Scan Results — {AXES.find((a) => a.key === timeframe)?.label} ({scanResults.length}銘柄)
           </span>
           <p className="text-xs text-[var(--color-text)] opacity-70">
-            グリッドからパターンを選択するとマッチ銘柄が表示されます。セルの数字がマッチ数です。
+            グリッドからパターンを選ぶと、その型の見本になる銘柄が質の高い順に出ます。セルの数字は見本の数です (型崩れは数えません)。
           </p>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 mt-2">
             {PATTERNS.filter((p) => {
               return scanResults.some((r) => {
                 const pats = r.patterns[timeframe];
-                return pats && pats.length > 0 && pats[0].id === p.id;
+                return pats && pats.length > 0 && pats[0].id === p.id && isModel(pats[0]);
               });
             }).sort((a, b) => {
-              const countA = scanResults.filter((r) => r.patterns[timeframe]?.[0]?.id === a.id).length;
-              const countB = scanResults.filter((r) => r.patterns[timeframe]?.[0]?.id === b.id).length;
+              const countA = scanResults.filter((r) => r.patterns[timeframe]?.[0]?.id === a.id && isModel(r.patterns[timeframe]?.[0])).length;
+              const countB = scanResults.filter((r) => r.patterns[timeframe]?.[0]?.id === b.id && isModel(r.patterns[timeframe]?.[0])).length;
               return countB - countA;
             }).slice(0, 10).map((p) => {
               const count = scanResults.filter((r) => {
                 const pats = r.patterns[timeframe];
-                return pats && pats.length > 0 && pats[0].id === p.id;
+                return pats && pats.length > 0 && pats[0].id === p.id && isModel(pats[0]);
               }).length;
               return (
                 <button

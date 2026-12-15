@@ -8,7 +8,9 @@ import {
   extractFeatures,
   type Candle,
   type MAWindows,
+  type DetectedPattern,
 } from "@/lib/chart-patterns";
+import { exitGuide } from "@/lib/pattern-exit";
 
 /**
  * 時間軸4分割 (2026-09-11): 各軸のMA窓。
@@ -35,9 +37,10 @@ const YF_HEADERS = {
  * GET /api/stocks/patterns?tickers=7203,AAPL,4062
  *
  * 複数銘柄のチャートパターンを判定して返す。
- * 各銘柄について日足・週足・月足のパターンを返す。
- * 内部で Yahoo Finance から 2年分の日足データを取得し、
- * 週足・月足に集約してパターンを判定する。
+ * 各銘柄・各時間軸について「どのマスか」を1件返す (v2: 2026-12-15)。
+ *   confidence = 見本としての質 0-100、grade = A (見本になる) / B (形は合っている) / C (型崩れ)
+ *   why / weak = 満たしている条件・崩れている条件、exit = 出口の目安 (買い候補の型のみ)
+ * Yahoo Finance の日足10年を1回取り、週足・月足はそこから作る。
  */
 export async function GET(req: NextRequest) {
   const tickersParam = req.nextUrl.searchParams.get("tickers") ?? "";
@@ -166,12 +169,7 @@ export async function GET(req: NextRequest) {
 /**
  * Simplify DetectedPattern for JSON response (remove heavy features).
  */
-function simplify(d: {
-  pattern: { id: string; label: string; labelEn: string; description: string; signal: string; strength: number; direction: string; phase: string };
-  confidence: number;
-  features: { maValues: unknown; maSlopes: unknown; maOrder: string; roc5: number; roc20: number; close: number };
-  timeframe: string;
-}) {
+function simplify(d: DetectedPattern) {
   return {
     id: d.pattern.id,
     label: d.pattern.label,
@@ -182,6 +180,10 @@ function simplify(d: {
     direction: d.pattern.direction,
     phase: d.pattern.phase,
     confidence: d.confidence,
+    grade: d.grade,
+    why: d.checks.filter((c) => c.ok === "yes").map((c) => c.label),
+    weak: d.checks.filter((c) => c.ok === "no" || (c.must && c.ok === "partly")).map((c) => c.label),
+    exit: exitGuide(d.pattern.id, d.features, d.timeframe),
     timeframe: d.timeframe,
     summary: {
       maOrder: d.features.maOrder,

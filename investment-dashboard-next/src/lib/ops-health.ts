@@ -114,7 +114,7 @@ export const OPS_CHECKS: OpsCheck[] = [
   },
   {
     key: "pattern_daily", label: "パターン答え合わせ", producer: "cron/pattern-outcomes (JST20:45)",
-    kind: "bq", ref: "pattern_daily", dateCol: "date", cadence: "weekday", maxLagDays: 3,
+    kind: "bq", ref: "pattern_daily_v2", dateCol: "date", cadence: "weekday", maxLagDays: 3,
     impact: "パターンメニューの実測成績。止まると「意見」だけの図鑑に戻る",
   },
   {

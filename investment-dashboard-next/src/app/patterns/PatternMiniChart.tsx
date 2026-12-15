@@ -40,7 +40,10 @@ function load(ticker: string, axis: ChartAxis): Promise<Candle[] | null> {
   return cache.get(key)!;
 }
 
-export default function PatternMiniChart({ ticker, axis: pageAxis, height = 110 }: { ticker: string; axis: ChartAxis; height?: number }) {
+/** 出口の目安の線 (画面の軸と同じ軸で見ているときだけ引く) */
+export interface ChartGuide { stop: number; target: number }
+
+export default function PatternMiniChart({ ticker, axis: pageAxis, height = 110, guide }: { ticker: string; axis: ChartAxis; height?: number; guide?: ChartGuide | null }) {
   // 画面の軸に追従。カードで切り替えたらその銘柄だけ別の軸にする
   const [own, setOwn] = useState<ChartAxis | null>(null);
   const axis = own ?? pageAxis;
@@ -92,7 +95,7 @@ export default function PatternMiniChart({ ticker, axis: pageAxis, height = 110 
         ) : candles === null ? (
           <div className="flex items-center justify-center text-[10px] text-[var(--color-text-secondary)]" style={{ height, ...MONO }}>データなし</div>
         ) : (
-          <MiniSvg candles={candles} show={cfg.show} ma={cfg.ma} height={height} />
+          <MiniSvg candles={candles} show={cfg.show} ma={cfg.ma} height={height} guide={own == null ? guide : null} />
         )}
       </div>
       <div className="flex gap-2 mt-0.5 text-[8px] text-[var(--color-text-secondary)]" style={MONO}>
@@ -114,7 +117,7 @@ function sma(closes: number[], n: number): (number | null)[] {
   return out;
 }
 
-function MiniSvg({ candles: all, show, ma, height }: { candles: Candle[]; show: number; ma: [number, number, number]; height: number }) {
+function MiniSvg({ candles: all, show, ma, height, guide }: { candles: Candle[]; show: number; ma: [number, number, number]; height: number; guide?: ChartGuide | null }) {
   const closesAll = all.map((c) => c.close);
   const mas = ma.map((n) => sma(closesAll, n));
   const start = Math.max(0, all.length - show);
@@ -128,6 +131,7 @@ function MiniSvg({ candles: all, show, ma, height }: { candles: Candle[]; show: 
   const cw = W - PAD.left - PAD.right;
   let lo = Math.min(...cs.map((c) => c.low)), hi = Math.max(...cs.map((c) => c.high));
   for (const l of lines) for (const v of l) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (guide) { lo = Math.min(lo, guide.stop); hi = Math.max(hi, guide.target); }
   const p = (hi - lo) * 0.04; lo -= p; hi += p;
   const yr = hi - lo || 1;
   const step = cw / cs.length;
@@ -156,6 +160,14 @@ function MiniSvg({ candles: all, show, ma, height }: { candles: Candle[]; show: 
         l.forEach((v, i) => { if (v != null) d += `${d ? "L" : "M"} ${x(i)} ${y(v)} `; });
         return d ? <path key={k} d={d} stroke={MA_COLORS[k]} strokeWidth="1.1" fill="none" opacity="0.9" /> : null;
       })}
+      {guide && (
+        <>
+          <line x1={PAD.left} x2={W - PAD.right} y1={y(guide.target)} y2={y(guide.target)} stroke="#4ade80" strokeWidth="0.8" strokeDasharray="4,3" />
+          <text x={W - PAD.right + 2} y={y(guide.target) + 3} fontSize="7" fill="#4ade80" style={MONO}>利確</text>
+          <line x1={PAD.left} x2={W - PAD.right} y1={y(guide.stop)} y2={y(guide.stop)} stroke="#f87171" strokeWidth="0.8" strokeDasharray="4,3" />
+          <text x={W - PAD.right + 2} y={y(guide.stop) + 3} fontSize="7" fill="#f87171" style={MONO}>撤退</text>
+        </>
+      )}
       <line x1={PAD.left} x2={W - PAD.right} y1={y(last)} y2={y(last)} stroke={tagColor} strokeWidth="0.5" strokeDasharray="2,2" opacity="0.6" />
       <rect x={W - PAD.right + 1} y={y(last) - 6} width={PAD.right - 2} height={12} fill={tagColor} opacity="0.9" />
       <text x={W - PAD.right / 2} y={y(last) + 3} fontSize="8" fill="#000" textAnchor="middle" fontWeight="bold" style={MONO}>{fmt(last)}</text>

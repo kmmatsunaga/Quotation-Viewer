@@ -26,7 +26,8 @@ export async function GET(req: NextRequest) {
 
   try {
     // 1. ログイン
-    const session = await tachibanaLogin();
+    // 疎通確認は休み中でも実際に試す (成功すればブレーカーが閉じる)
+    const session = await tachibanaLogin({ ignoreBreaker: true });
     const debug: Record<string, unknown> = {
       step: "login_ok",
       urlRequestPreview: session.urlRequest.slice(0, 120),

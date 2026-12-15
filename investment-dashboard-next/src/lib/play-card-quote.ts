@@ -16,7 +16,8 @@ export async function fetchCardQuote(ticker: string, market?: string): Promise<C
   try {
     // range=3mo: 25 日線に足りる長さ。chartPreviousClose は 3 か月前の終値なので使わない (yahoo-prev-close.ts)
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol(ticker, market))}?range=3mo&interval=1d&includePrePost=false`;
-    const res = await fetch(url, { headers: YF_HEADERS, cache: "no-store", signal: AbortSignal.timeout(10_000) });
+    // 60 秒は同じ値を使い回す (画面の行き来・見張り cron とも分単位の鮮度で十分)
+    const res = await fetch(url, { headers: YF_HEADERS, next: { revalidate: 60 }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const r = (await res.json())?.chart?.result?.[0];
     const meta = r?.meta;

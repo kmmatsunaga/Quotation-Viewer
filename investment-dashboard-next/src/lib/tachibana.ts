@@ -122,6 +122,8 @@ export async function tachibanaRequest<T = Record<string, unknown>>(
     headers: {
       "User-Agent": "Cavka/1.0",
     },
+    // 無応答で関数ごと止まらないように (停止中の立花は約 10 秒待たせてから失敗する)
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {
@@ -187,11 +189,90 @@ export interface TachibanaHoldingsResponse {
   raw: Record<string, unknown>;
 }
 
+// ── 停止中の立花を待たない (サーキットブレーカー) ─────────────
+/**
+ * 2026-12-15: 立花 API は 2026-10-23 から公式停止中 (2027 年 3 月頃まで)。止まっている間も
+ * 各画面が毎回ログインを試み、約 10 秒待ってから失敗していた (個別銘柄のインサイト・ニュース・
+ * 「なぜ動いた」が 10〜12 秒)。ログインに失敗したら一定時間は試さず即座に失敗させる。
+ *
+ *  - 失敗のたびに休む時間を延ばす: 15 分 → 1 時間 → 6 時間 (上限)
+ *  - 状態は Firestore meta/tachibana_breaker にも置き、新しいインスタンスも最初から待たない
+ *  - 休みが明けたら 1 回だけ試す。成功したら記録を消して通常に戻る
+ *  - 疎通確認 (/api/tachibana/test) は { ignoreBreaker: true } で常に実際に試す
+ */
+export class TachibanaUnavailableError extends Error {
+  constructor(public until: string, public lastError: string) {
+    super(`Tachibana API は停止中のため呼び出しを省略しました (次の再試行 ${until} 以降)。直近のエラー: ${lastError}`);
+    this.name = "TachibanaUnavailableError";
+  }
+}
+
+const BREAKER_STEPS_MIN = [15, 60, 360];
+interface BreakerState { downUntil: number; failures: number; lastError: string }
+let breaker: BreakerState | null = null;
+let breakerLoadedAt = 0;
+
+async function breakerDoc() {
+  const { getAdminDb } = await import("./firebase-admin");
+  return getAdminDb().collection("meta").doc("tachibana_breaker");
+}
+
+async function loadBreaker(): Promise<BreakerState | null> {
+  // Firestore は 60 秒に 1 回だけ読む (他インスタンスの記録を拾うため)
+  if (Date.now() - breakerLoadedAt < 60_000) return breaker;
+  breakerLoadedAt = Date.now();
+  try {
+    const d = (await (await breakerDoc()).get()).data() as BreakerState | undefined;
+    if (d && typeof d.downUntil === "number") breaker = d;
+  } catch { /* Firestore が読めなくても立花の判定は続ける */ }
+  return breaker;
+}
+
+async function recordFailure(err: unknown) {
+  const failures = (breaker?.failures ?? 0) + 1;
+  const mins = BREAKER_STEPS_MIN[Math.min(failures, BREAKER_STEPS_MIN.length) - 1];
+  breaker = { downUntil: Date.now() + mins * 60_000, failures, lastError: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
+  breakerLoadedAt = Date.now();
+  try { await (await breakerDoc()).set({ ...breaker, updatedAt: new Date().toISOString() }); } catch { /* noop */ }
+}
+
+async function recordSuccess() {
+  if (!breaker) return;
+  breaker = null;
+  try { await (await breakerDoc()).delete(); } catch { /* noop */ }
+}
+
+/** 画面・ops 用: いま立花を休ませているか */
+export async function tachibanaBreakerStatus(): Promise<{ open: boolean; until: string | null; failures: number; lastError: string | null }> {
+  const b = await loadBreaker();
+  const open = Boolean(b && b.downUntil > Date.now());
+  return { open, until: b ? new Date(b.downUntil).toISOString() : null, failures: b?.failures ?? 0, lastError: b?.lastError ?? null };
+}
+
 // ── 認証 ──────────────────────────────────────────────
 /**
- * 立花APIにログインして仮想URLを取得する。
+ * 立花APIにログインして仮想URLを取得する。停止中と分かっている間は即座に TachibanaUnavailableError。
  */
-export async function tachibanaLogin(): Promise<TachibanaSession> {
+export async function tachibanaLogin(opts: { ignoreBreaker?: boolean } = {}): Promise<TachibanaSession> {
+  if (!opts.ignoreBreaker) {
+    const b = await loadBreaker();
+    if (b && b.downUntil > Date.now()) {
+      throw new TachibanaUnavailableError(new Date(b.downUntil).toISOString(), b.lastError);
+    }
+  }
+  try {
+    const session = await tachibanaLoginRaw();
+    await recordSuccess();
+    return session;
+  } catch (e) {
+    // 設定漏れ・金商法の未読は「停止」ではないので休ませない
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/is not set|金商法/.test(msg)) await recordFailure(e);
+    throw e;
+  }
+}
+
+async function tachibanaLoginRaw(): Promise<TachibanaSession> {
   if (!AUTH_ID) {
     throw new Error("TACHIBANA_AUTH_ID is not set");
   }

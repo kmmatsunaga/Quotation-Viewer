@@ -18,7 +18,9 @@ import vercelJson from "../../../../../vercel.json";
  * - 認証: Bearer CRON_SECRET または x-api-key MCP_API_KEY。?dry=1 で該当の列挙だけ
  * - ?at=YYYY-MM-DDTHH:MMZ で窓の終端を指定できる (欠測の埋め戻し用)
  */
-export const maxDuration = 1800;
+// Vercel の無料プランは 300 秒が上限で、それを超える値があるとデプロイ自体が失敗する (2026-12-15)。
+// Cloud Run はこの値を見ない (サービス側の timeout 1800 秒が効く) ので、300 にしても定時処理は変わらない。
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {

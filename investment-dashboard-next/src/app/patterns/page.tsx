@@ -28,6 +28,7 @@ import {
   type WatchlistGroup,
 } from "@/lib/firestore";
 import RiskFlagBadges, { useRiskFlags } from "@/components/RiskFlagBadges";
+import PatternMiniChart from "./PatternMiniChart";
 
 const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 const clip = (px = 6) =>
@@ -776,7 +777,7 @@ export default function PatternsPage() {
             matchingStocks.length > 0 ? (
               <div>
                 <span className="text-[10px] uppercase tracking-[0.1em] text-[var(--color-text-secondary)] block mb-2" style={MONO}>
-                  Matching Stocks ({matchingStocks.length})
+                  Matching Stocks ({matchingStocks.length})<HelpTip id="pattern-chart" size={14} />
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                   {matchingStocks.map((s) => {
@@ -861,6 +862,8 @@ export default function PatternsPage() {
                             </div>
                           )}
                         </button>
+                        {/* チャート: 画面の軸と同じ足・同じ移動平均。カードごとに切り替え可 */}
+                        <PatternMiniChart ticker={s.ticker} axis={timeframe} />
                       </div>
                     );
                   })}
